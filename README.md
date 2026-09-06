@@ -11,6 +11,7 @@
 ## Documents
 - `docs/concept.md`
 - `docs/key_concerns.md`
+- `docs/use_cases.md`
 - `docs/requirements.md`
 - `docs/design.md`
 - `docs/implementation_readiness.md`

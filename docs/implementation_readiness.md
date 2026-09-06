@@ -3,6 +3,7 @@
 ## 1. 実装開始条件
 以下が揃っていること。
 - コンセプト: `docs/concept.md`
+- ユースケース: `docs/use_cases.md`
 - 要求仕様: `docs/requirements.md`
 - 設計仕様: `docs/design.md`
 - API仕様: `specs/openapi.yaml`
@@ -27,24 +28,36 @@
 - 環境変数、監視、ログ方針確定
 
 ### Phase 5: 契約の土台
-- 言語スコープ `language_id` を全 API/MCP に追加。既定 `default`、既存辞書を `default` として読む
-- 辞書エントリ構造（グロス・品詞・由来・状態・設計版）と平坦JSONからの移行、履歴ログ
-- 語形一意性をグロス経由生成にも適用
+- 言語の作成・一覧、`language_id` を全 API/MCP に追加。既定 `default`、既存辞書を `default` として読む、`default` 無効化設定
+- 辞書エントリ構造（グロス・品詞・由来・状態・凍結・透過・別名・導入位置・設計版）と平坦JSONからの移行
+- 履歴ログ（追記・閲覧）
+- 語形一意性をグロス経由生成にも適用、語形指定登録の衝突エラー
+- 一括登録と言語全体の入出力
 
 ### Phase 6: 正典運用
-- 仮登録（`provisional`）と `dry_run`、確定・却下の API/MCP/UI
-- 改訂・廃止・別名の操作と `review_lexicon` 提案の適用
+- 仮登録（`provisional`）と `dry_run`、導入位置の記録
+- 確定・却下・改訂・廃止・凍結・別名追加、一括確定・却下、指定操作の取り消し
+- 検索と絞込（API・MCP・UI）
+- UI の言語切替、仮登録一覧と一括確定・却下
 - 書き込み系の認可トークンとレート制御
 
 ### Phase 7: 言語品質
-- 言語設計の適用・永続化、`RuleSet` を設計から構築、設計版の記録
+- 言語設計の版管理（全版保持）、プレビュー、適用、`RuleSet` を設計から構築
+- 設計入力の必須/禁則音素・既存固有名詞、生成時の予約語形回避
+- 候補提示と選択登録
 - 最小統語（語順・主語・否定・疑問・複数）
-- 音節ベースの `phonetic` と発音ガイド、TTS入力の切替
+- 音節ベースの `phonetic` と発音ガイド、TTS入力の切替、透過語の扱い
+- 見直し提案の適用、文法要点の出力
 
 ### Phase 8: 運用
-- 未登録語が無ければ AI を呼ばない
+- 未登録語が無ければ AI を呼ばない。複数文の1要求翻訳と AI 呼び出しの集約
+- 翻訳履歴の保存・検索・影響件数・再翻訳
 - 構造化ログと fallback 率の集計
-- サンプルセリフ集と品質基準テスト
+- サンプルセリフ集と品質基準テスト、ユースケース受け入れ確認のテスト化
+
+### Phase 9: 派生言語
+- 親言語と派生規則を持つ子言語の作成、派生規則の AI 提案
+- 翻訳時の親語写像（`inherited`）、子での上書き優先、継承の明示再実行
 
 Phase 5 は契約に影響するため他より先に行う。各フェーズは実装と同じ PR で `specs/` を更新する。
 
@@ -68,30 +81,35 @@ Phase 5 は契約に影響するため他より先に行う。各フェーズは
 
 ## 5. 実装状況
 
-| 要件 | 項目 | 状態 | 検証 |
+| 要件 | 項目 | 状態 | 検証 / 予定 |
 |---|---|---|---|
 | FR-01 | 登録・再利用・一覧・CSV/TSV | 済 | `tests/test_dcg.py`, `tests/test_export.py` |
-| FR-01 | エントリ構造・一意性・改訂/廃止/別名・履歴 | 未 | Phase 5, 6 |
+| FR-01 | 検索、エントリ属性、一意性（語形指定）、一括登録、変更操作、一括操作、履歴、エクスポート拡張 | 未 | Phase 5, 6 |
 | FR-02 | グロス生成・複合・派生・決定的合成 | 済 | `tests/test_dcg.py` |
+| FR-02 | 候補提示、設計版に従う生成 | 未 | Phase 7 |
 | FR-03 | 意味スロット翻訳・past | 済 | `tests/test_dcg.py` |
 | FR-03 | subject・語順・否定/疑問/複数 | 未 | Phase 7 |
 | FR-04 | 語句抽出・自動補完・追加語彙・`mode_used` | 済 | `tests/test_pipeline.py`, `tests/test_ai_client.py` |
-| FR-04 | 仮登録・`dry_run`・確定、既登録時のAI回避 | 未 | Phase 6, 8 |
-| FR-05 | wav・TTS fallback・wav検証・使用エンジン返却 | 済 | `tests/test_speech.py` |
-| FR-05 | 音節 `phonetic`・発音ガイド・TTS入力切替 | 未 | Phase 7 |
+| FR-04 | 複数文、解決順、仮登録・`dry_run`・導入位置、透過語、AI回避、履歴記録 | 未 | Phase 6, 7, 8 |
+| FR-05 | wav・TTS fallback・wav検証・使用エンジン返却・声指定 | 済 | `tests/test_speech.py` |
+| FR-05 | 音節 `phonetic`・発音ガイド・TTS入力切替・透過語 | 未 | Phase 7 |
 | FR-06 | 提案・改訂・見直し・fallback・フェンス応答受理 | 済 | `tests/test_design_support.py` |
-| FR-06 | 設計の適用・版・見直し提案の適用 | 未 | Phase 6, 7 |
+| FR-06 | 設計入力拡張、プレビュー、適用・全版保持、派生規則提案、見直し適用、文法要点 | 未 | Phase 7, 9 |
 | FR-07 | 10ツール | 済 | `tests/test_specs.py`, `tests/test_mcp_adapter.py` |
-| FR-07 | 確定/改訂/廃止・設計適用ツール | 未 | Phase 6, 7 |
+| FR-07 | 辞書操作・設計・言語ツール群 | 未 | Phase 5〜9 |
 | FR-08 | API・UI（翻訳→再生→辞書確認） | 済 | `tests/test_web_service.py`, 手動E2E |
-| FR-08 | UIでの仮登録確定・却下 | 未 | Phase 6 |
-| FR-09 | 言語スコープ | 未 | Phase 5 |
+| FR-08 | 検索、言語切替、仮登録一覧と一括確定・却下 | 未 | Phase 6 |
+| FR-09 | 言語スコープ、`default` 無効化、言語入出力 | 未 | Phase 5 |
+| FR-09 | 派生言語 | 未 | Phase 9 |
+| FR-10 | 翻訳履歴 | 未 | Phase 8 |
 | NFR-02 | rule モードの再現性 | 済 | `tests/test_pipeline.py` |
+| NFR-02 | 候補・写像の再現性 | 未 | Phase 7, 9 |
+| NFR-03 | 複数文の AI 呼び出し集約 | 未 | Phase 8 |
 | NFR-04 | キーの環境変数管理・接続先許可リスト | 済 | `tests/test_worker.py` |
 | NFR-04 | 書き込み認可・レート制御 | 未 | Phase 6 |
 | NFR-05 | ストア差し替え口・モデル設定 | 済 | `tests/test_worker.py` |
 | NFR-06 | 可観測性 | 未 | Phase 8 |
-| 受入 | サンプルセリフ集と品質基準 | 未 | Phase 8 |
+| 受入 | サンプルセリフ集・品質基準・ユースケース受け入れ確認 | 未 | Phase 8 |
 
 ## 6. 継続課題
 - 辞書ストアのDB実装（`DictionaryStoreProtocol` を実装して差し替え）

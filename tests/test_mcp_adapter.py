@@ -24,11 +24,26 @@ class TestMcpAdapter(unittest.TestCase):
         self.assertIn("竜騎士", exported["content"])
 
     def test_translate_text_and_speech(self) -> None:
-        translated = self.adapter.call_tool("dcg.translate_text", {"text": "昨日森で狼を見た", "mode": "rule"})
+        translated = self.adapter.call_tool(
+            "dcg.translate_text",
+            {
+                "text": "昨日森で狼を見た",
+                "mode": "worker",
+                "worker": {"provider": "openai_compatible", "model": "gpt-4o-mini"},
+            },
+        )
         self.assertIn("translation", translated)
         self.assertIn("phonetic", translated)
+        self.assertIn("worker_model", translated)
 
-        speech = self.adapter.call_tool("dcg.synthesize_speech", {"text": translated["translation"], "engine": "local"})
+        speech = self.adapter.call_tool(
+            "dcg.synthesize_speech",
+            {
+                "text": translated["translation"],
+                "engine": "worker",
+                "worker": {"provider": "openai_compatible", "tts_model": "gpt-4o-mini-tts"},
+            },
+        )
         self.assertEqual(speech["mime_type"], "audio/wav")
         raw = base64.b64decode(speech["audio_base64"])
         self.assertTrue(raw.startswith(b"RIFF"))

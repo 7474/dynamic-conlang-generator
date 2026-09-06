@@ -63,7 +63,18 @@ paths:
                   type: string
                 mode:
                   type: string
-                  enum: [auto, ai, rule]
+                  enum: [auto, ai, rule, worker]
+                worker:
+                  type: object
+                  properties:
+                    provider:
+                      type: string
+                    model:
+                      type: string
+                    api_base:
+                      type: string
+                    api_key_env:
+                      type: string
       responses:
         '200':
           description: translated text response
@@ -82,7 +93,20 @@ paths:
                   type: string
                 engine:
                   type: string
-                  enum: [auto, openai, local]
+                  enum: [auto, openai, local, worker]
+                worker:
+                  type: object
+                  properties:
+                    provider:
+                      type: string
+                    tts_model:
+                      type: string
+                    tts_voice:
+                      type: string
+                    api_base:
+                      type: string
+                    api_key_env:
+                      type: string
       responses:
         '200':
           description: wav audio bytes

@@ -9,6 +9,7 @@ from .dcg import DictionaryStore, DynamicConlangGenerator
 from .export import export_dictionary
 from .pipeline import DcgTextPipeline, RuleBasedTextResolver
 from .speech import synthesize_openai_compatible, synthesize_tone_wav, to_phonetic
+from .worker import WorkerModelRequest
 
 
 class DcgMcpAdapter:
@@ -41,10 +42,11 @@ class DcgMcpAdapter:
 
         if name == "dcg.translate_text":
             mode = str(arguments.get("mode", "rule"))
+            worker = WorkerModelRequest.from_dict(arguments.get("worker"))
             resolver = RuleBasedTextResolver()
             mode_used = "rule"
-            if mode in {"ai", "auto"}:
-                resolver = OpenAICompatibleTextResolver()
+            if mode in {"ai", "auto", "worker"} and worker.provider == "openai_compatible":
+                resolver = OpenAICompatibleTextResolver(worker.as_text_config())
                 mode_used = "ai"
             pipeline = DcgTextPipeline(self.generator, resolver)
             try:
@@ -55,14 +57,17 @@ class DcgMcpAdapter:
                 result = pipeline.translate_text(arguments["text"])
             result["phonetic"] = to_phonetic(result["translation"])
             result["mode_used"] = mode_used
+            result["worker_provider"] = worker.provider
+            result["worker_model"] = worker.model if mode_used == "ai" else "rule-based-fallback"
             return result
 
         if name == "dcg.synthesize_speech":
             text = str(arguments["text"])
             engine = str(arguments.get("engine", "local"))
-            if engine == "openai":
+            worker = WorkerModelRequest.from_dict(arguments.get("worker"))
+            if engine in {"openai", "worker"} and worker.provider == "openai_compatible":
                 try:
-                    wav = synthesize_openai_compatible(text)
+                    wav = synthesize_openai_compatible(text, worker.as_tts_config())
                     used = "openai"
                 except Exception:
                     wav = synthesize_tone_wav(text)
@@ -72,6 +77,8 @@ class DcgMcpAdapter:
                 used = "local"
             return {
                 "engine_used": used,
+                "worker_provider": worker.provider,
+                "worker_tts_model": worker.tts_model if used == "openai" else "local-fallback",
                 "audio_base64": base64.b64encode(wav).decode("ascii"),
                 "mime_type": "audio/wav",
             }

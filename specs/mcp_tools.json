@@ -45,7 +45,8 @@
         "required": ["text"],
         "properties": {
           "text": { "type": "string" },
-          "mode": { "type": "string", "enum": ["auto", "ai", "rule"] }
+          "mode": { "type": "string", "enum": ["auto", "ai", "rule", "worker"] },
+          "worker": { "type": "object" }
         }
       }
     },
@@ -57,7 +58,8 @@
         "required": ["text"],
         "properties": {
           "text": { "type": "string" },
-          "engine": { "type": "string", "enum": ["auto", "openai", "local"] }
+          "engine": { "type": "string", "enum": ["auto", "openai", "local", "worker"] },
+          "worker": { "type": "object" }
         }
       }
     },

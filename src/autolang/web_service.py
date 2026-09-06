@@ -13,6 +13,7 @@ from .dcg import DictionaryStore, DynamicConlangGenerator
 from .export import export_dictionary
 from .pipeline import DcgTextPipeline, RuleBasedTextResolver
 from .speech import synthesize_openai_compatible, synthesize_tone_wav, to_phonetic
+from .worker import WorkerModelRequest
 
 
 def render_dictionary_html(entries: list[dict[str, str]]) -> str:
@@ -44,6 +45,7 @@ def render_dictionary_html(entries: list[dict[str, str]]) -> str:
     <h2>Translate Japanese Text</h2>
     <textarea id='src' placeholder='日本語の文章やセリフを入力'></textarea>
     <div class='actions'>
+      <label>Worker model: <input id='workerModel' value='gpt-4o-mini' /></label>
       <button onclick='translateText()'>Translate</button>
       <button onclick='playAudio()'>Play Audio</button>
     </div>
@@ -61,10 +63,15 @@ def render_dictionary_html(entries: list[dict[str, str]]) -> str:
     <script>
       async function translateText() {{
         const text = document.getElementById('src').value;
+        const model = document.getElementById('workerModel').value || 'gpt-4o-mini';
         const r = await fetch('/api/v1/translate/text', {{
           method: 'POST',
           headers: {{'content-type':'application/json'}},
-          body: JSON.stringify({{text, mode:'auto'}})
+          body: JSON.stringify({{
+            text,
+            mode:'worker',
+            worker: {{provider: 'openai_compatible', model}}
+          }})
         }});
         const j = await r.json();
         document.getElementById('translated').textContent = j.translation || '';
@@ -73,11 +80,16 @@ def render_dictionary_html(entries: list[dict[str, str]]) -> str:
 
       async function playAudio() {{
         const translated = document.getElementById('translated').textContent;
+        const model = document.getElementById('workerModel').value || 'gpt-4o-mini';
         if (!translated) return;
         const r = await fetch('/api/v1/speech', {{
           method: 'POST',
           headers: {{'content-type':'application/json'}},
-          body: JSON.stringify({{text: translated, engine: 'local'}})
+          body: JSON.stringify({{
+            text: translated,
+            engine: 'worker',
+            worker: {{provider: 'openai_compatible', tts_model: model + '-tts'}}
+          }})
         }});
         const b = await r.arrayBuffer();
         const blob = new Blob([b], {{type: 'audio/wav'}});
@@ -100,10 +112,12 @@ class DcgWebApp:
             for term, conlang in sorted(self.generator.dictionary.items())
         ]
 
-    def _build_pipeline(self, mode: str) -> tuple[DcgTextPipeline, str]:
-        if mode in {"auto", "ai"}:
+    def _build_pipeline(self, mode: str, worker: WorkerModelRequest) -> tuple[DcgTextPipeline, str]:
+        if mode in {"auto", "ai", "worker"} and worker.provider == "openai_compatible":
             try:
-                return DcgTextPipeline(self.generator, OpenAICompatibleTextResolver()), "ai"
+                return DcgTextPipeline(
+                    self.generator, OpenAICompatibleTextResolver(worker.as_text_config())
+                ), "ai"
             except Exception:
                 return DcgTextPipeline(self.generator, RuleBasedTextResolver()), "rule"
         return DcgTextPipeline(self.generator, RuleBasedTextResolver()), "rule"
@@ -136,7 +150,8 @@ class DcgWebApp:
 
         if method == "POST" and path == "/api/v1/translate/text":
             data: dict[str, Any] = json.loads(body.decode("utf-8"))
-            pipeline, mode_used = self._build_pipeline(str(data.get("mode", "auto")))
+            worker = WorkerModelRequest.from_dict(data.get("worker"))
+            pipeline, mode_used = self._build_pipeline(str(data.get("mode", "auto")), worker)
             try:
                 result = pipeline.translate_text(str(data["text"]))
             except Exception:
@@ -145,6 +160,8 @@ class DcgWebApp:
                 result = pipeline.translate_text(str(data["text"]))
             result["phonetic"] = to_phonetic(result["translation"])
             result["mode_used"] = mode_used
+            result["worker_provider"] = worker.provider
+            result["worker_model"] = worker.model if mode_used == "ai" else "rule-based-fallback"
             payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
             return HTTPStatus.OK, "application/json; charset=utf-8", payload
 
@@ -152,9 +169,10 @@ class DcgWebApp:
             data: dict[str, Any] = json.loads(body.decode("utf-8"))
             engine = str(data.get("engine", "local"))
             text = str(data["text"])
-            if engine in {"openai", "auto"}:
+            worker = WorkerModelRequest.from_dict(data.get("worker"))
+            if engine in {"openai", "auto", "worker"} and worker.provider == "openai_compatible":
                 try:
-                    wav = synthesize_openai_compatible(text)
+                    wav = synthesize_openai_compatible(text, worker.as_tts_config())
                 except Exception:
                     wav = synthesize_tone_wav(text)
             else:

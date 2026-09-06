@@ -37,15 +37,30 @@ class TestWebService(unittest.TestCase):
         self.assertIn("\t", body.decode("utf-8"))
 
     def test_translate_text_and_speech(self) -> None:
-        payload = json.dumps({"text": "昨日森で狼を見た", "mode": "rule"}, ensure_ascii=False).encode("utf-8")
+        payload = json.dumps(
+            {
+                "text": "昨日森で狼を見た",
+                "mode": "worker",
+                "worker": {"provider": "openai_compatible", "model": "gpt-4o-mini"},
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
         status, _, body = self.app.handle("POST", "/api/v1/translate/text", {}, payload)
         self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
         self.assertIn("translation", data)
         self.assertIn("added_terms", data)
         self.assertIn("phonetic", data)
+        self.assertIn("worker_model", data)
 
-        speech_payload = json.dumps({"text": data["translation"], "engine": "local"}, ensure_ascii=False).encode("utf-8")
+        speech_payload = json.dumps(
+            {
+                "text": data["translation"],
+                "engine": "worker",
+                "worker": {"provider": "openai_compatible", "tts_model": "gpt-4o-mini-tts"},
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
         status, ctype, body = self.app.handle("POST", "/api/v1/speech", {}, speech_payload)
         self.assertEqual(status, 200)
         self.assertEqual(ctype, "audio/wav")

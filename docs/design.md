@@ -9,6 +9,8 @@
   - OpenAI互換APIによる語彙/意味抽出
 - `src/autolang/speech.py`
   - 音韻表現生成、音声wav生成（OpenAI互換TTS + ローカルフォールバック）
+- `src/autolang/worker.py`
+  - ワーカーモデル委譲設定（provider/model/tts_model/api_base）
 - `src/autolang/web_service.py`
   - Web API/UI
 - `src/autolang/mcp_adapter.py`
@@ -18,6 +20,7 @@
 
 ### 1) 日本語文章翻訳（不足語彙補完あり）
 1. `translate_text` へ日本語文を入力
+   - `worker` パラメータで委譲先モデルを指定可能
 2. Resolver が `required_terms`, `ordered_terms`, `semantics` を返す
    - 優先: OpenAI互換API
    - 失敗時: ルールベース
@@ -32,10 +35,10 @@
 
 ## API
 - `POST /api/v1/translate/text`
-  - 入力: `{ "text": "...", "mode": "auto|ai|rule" }`
+  - 入力: `{ "text": "...", "mode": "auto|ai|rule|worker", "worker": {...} }`
   - 出力: `{ translation, phonetic, added_terms, mode_used }`
 - `POST /api/v1/speech`
-  - 入力: `{ "text": "...", "engine": "auto|openai|local" }`
+  - 入力: `{ "text": "...", "engine": "auto|openai|local|worker", "worker": {...} }`
   - 出力: `audio/wav`
 
 ## MCPツール

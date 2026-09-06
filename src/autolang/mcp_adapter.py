@@ -20,20 +20,11 @@ from .worker import WorkerModelRequest
 class DcgMcpAdapter:
     def __init__(self, dictionary_path: Path) -> None:
         self.generator = DynamicConlangGenerator(DictionaryStore(dictionary_path))
+        schema_path = Path(__file__).resolve().parents[2] / "specs" / "mcp_tools.json"
+        self.spec = json.loads(schema_path.read_text(encoding="utf-8"))
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return [
-            {"name": "dcg.register_term", "required": ["jp", "gloss"]},
-            {"name": "dcg.derive_word", "required": ["base", "category"]},
-            {"name": "dcg.translate_semantics", "required": ["semantics"]},
-            {"name": "dcg.translate_text", "required": ["text"]},
-            {"name": "dcg.synthesize_speech", "required": ["text"]},
-            {"name": "dcg.design_initial_language", "required": ["settings"]},
-            {"name": "dcg.revise_language_design", "required": ["current_design", "revision_request"]},
-            {"name": "dcg.review_lexicon_changes", "required": ["entries", "review_request"]},
-            {"name": "dcg.list_dictionary", "required": []},
-            {"name": "dcg.export_dictionary", "required": ["format"]},
-        ]
+        return self.spec["tools"]
 
     def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         if name == "dcg.register_term":
@@ -143,26 +134,42 @@ def serve_stdio(adapter: DcgMcpAdapter, in_stream: IO[str], out_stream: IO[str])
         message = line.strip()
         if not message:
             continue
+        request_obj = None
         try:
             request_obj = json.loads(message)
+            if not isinstance(request_obj, dict):
+                raise ValueError("Request must be an object")
+            if "id" not in request_obj:
+                continue
             req_id = request_obj.get("id")
             method = request_obj.get("method")
             params = request_obj.get("params", {}) or {}
-            if method == "tools/list":
+            if method == "initialize":
+                supported_versions = ("2024-11-05", "2025-03-26")
+                version = params["protocolVersion"]
+                result = {
+                    "protocolVersion": version if version in supported_versions else supported_versions[-1],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": adapter.spec["server"], "version": adapter.spec["version"]},
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
                 result: dict[str, Any] = {"tools": adapter.list_tools()}
             elif method == "tools/call":
                 name = str(params["name"])
                 arguments = params.get("arguments", {})
                 if not isinstance(arguments, dict):
                     raise ValueError("tools/call arguments must be an object")
-                result = {"content": [{"type": "json", "json": adapter.call_tool(name, arguments)}]}
+                payload = adapter.call_tool(name, arguments)
+                result = {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
             else:
                 raise ValueError(f"Unsupported method: {method}")
             response = {"jsonrpc": "2.0", "id": req_id, "result": result}
         except Exception as exc:
             response = {
                 "jsonrpc": "2.0",
-                "id": request_obj.get("id") if "request_obj" in locals() and isinstance(request_obj, dict) else None,
+                "id": request_obj.get("id") if isinstance(request_obj, dict) else None,
                 "error": {"code": -32000, "message": str(exc)},
             }
         out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")

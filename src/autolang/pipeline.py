@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Dict, List, Protocol
 
 from .dcg import DynamicConlangGenerator
@@ -32,6 +33,9 @@ class RuleBasedTextResolver:
     ]
 
     def resolve(self, text: str) -> ResolvedText:
+        remaining = re.sub("|".join(re.escape(pattern[0]) for pattern in self._patterns), "", text)
+        if not text.strip() or not re.fullmatch(r"[\s、。！？!?.,がはをにでとのへも]*", remaining):
+            raise ValueError("Unsupported input for rule-based translation; use an AI worker")
         semantics: Dict[str, Any] = {"past": text.endswith("た")}
         if "昨日" in text:
             semantics["time"] = "yesterday"
@@ -51,6 +55,8 @@ class RuleBasedTextResolver:
                 required_terms.append({"jp": jp, "gloss": gloss})
                 ordered_terms.append(jp)
 
+        if not required_terms:
+            raise ValueError("Unsupported input for rule-based translation; use an AI worker")
         return ResolvedText(semantics=semantics, required_terms=required_terms, ordered_terms=ordered_terms)
 
 

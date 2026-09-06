@@ -1,11 +1,18 @@
 import json
+import os
+from http.client import HTTPConnection
+from http.server import HTTPServer
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from src.autolang.web_service import DcgWebApp
+from src.autolang.mcp_adapter import DcgMcpAdapter
+from src.autolang.web_service import DcgWebApp, _Handler
 
 
+@patch.dict(os.environ, {"OPENAI_API_KEY": ""})
 class TestWebService(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,7 +45,6 @@ class TestWebService(unittest.TestCase):
 
     def test_homepage_escapes_dictionary_entries(self) -> None:
         self.app.generator.store.save({"<script>alert(1)</script>": "<b>x</b>"})
-        self.app.generator.dictionary = self.app.generator.store.load()
         status, ctype, body = self.app.handle("GET", "/", {}, b"")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
@@ -63,6 +69,7 @@ class TestWebService(unittest.TestCase):
         self.assertIn("added_terms", data)
         self.assertIn("phonetic", data)
         self.assertIn("worker_model", data)
+        self.assertEqual(data["mode_used"], "rule")
 
         speech_payload = json.dumps(
             {
@@ -109,6 +116,80 @@ class TestWebService(unittest.TestCase):
         status, _, body = self.app.handle("POST", "/api/v1/design/review-lexicon", {}, review_payload)
         self.assertEqual(status, 200)
         self.assertIn("review", json.loads(body.decode("utf-8")))
+
+    def test_web_and_mcp_share_fresh_dictionary(self) -> None:
+        adapter = DcgMcpAdapter(Path(self.tmp.name) / "lexicon.json")
+        adapter.call_tool("dcg.register_term", {"jp": "狼", "gloss": ["wolf"]})
+        self.app.generator.register_term("森", ["forest"])
+        for path in ["/", "/api/v1/dictionary", "/api/v1/dictionary/export"]:
+            _, _, body = self.app.handle("GET", path, {}, b"")
+            self.assertIn("狼", body.decode())
+            self.assertIn("森", body.decode())
+        self.assertEqual(len(adapter.call_tool("dcg.list_dictionary", {})["entries"]), 2)
+        self.assertIn("森", adapter.call_tool("dcg.export_dictionary", {"format": "csv"})["content"])
+
+
+@patch.dict(os.environ, {"OPENAI_API_KEY": ""})
+class TestHttpHandler(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        app = DcgWebApp(Path(self.tmp.name) / "lexicon.json")
+        handler = type("TestHandler", (_Handler,), {"app": app})
+        self.server = HTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(self.server.server_close)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, body=b"", headers=None):
+        connection = HTTPConnection(*self.server.server_address, timeout=2)
+        try:
+            connection.request("POST", path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            self.assertIn("application/json", response.getheader("Content-Type"))
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    def test_invalid_and_oversized_lengths_rejected_before_body_read(self) -> None:
+        for length, expected in [
+            ("invalid", 400), ("-1", 400), ("1.5", 400),
+            (str(_Handler.max_body_size + 1), 413), ("999999999999999999", 413),
+        ]:
+            with self.subTest(length=length):
+                status, body = self.request("/api/v1/dictionary", headers={"Content-Length": length})
+                self.assertEqual(status, expected)
+                self.assertIn("error", body)
+
+    def test_invalid_registration_and_worker_return_400(self) -> None:
+        cases = [
+            ("/api/v1/dictionary", {"jp": 1, "gloss": ["wolf"]}),
+            ("/api/v1/dictionary", {"jp": "狼", "gloss": "wolf"}),
+        ]
+        for worker in ["invalid", ["invalid"], 1, False, "", []]:
+            cases.append(("/api/v1/translate/text", {"text": "狼", "worker": worker}))
+        for path, payload in cases:
+            with self.subTest(payload=payload):
+                status, body = self.request(path, json.dumps(payload).encode())
+                self.assertEqual(status, 400)
+                self.assertIn("error", body)
+
+    def test_unknown_fallback_text_returns_400(self) -> None:
+        status, body = self.request(
+            "/api/v1/translate/text", json.dumps({"text": "猫が走る", "mode": "worker"}).encode()
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Unsupported input", body["error"])
+
+    def test_normal_request_and_malformed_json(self) -> None:
+        status, _ = self.request(
+            "/api/v1/dictionary", json.dumps({"jp": "狼", "gloss": ["wolf"]}).encode()
+        )
+        self.assertEqual(status, 201)
+        status, _ = self.request("/api/v1/dictionary", b"{")
+        self.assertEqual(status, 400)
 
 
 if __name__ == "__main__":

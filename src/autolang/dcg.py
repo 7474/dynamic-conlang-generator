@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import fcntl
 import json
 import re
-import threading
+import tempfile
 from typing import Dict, Iterable, List
 
 
@@ -48,23 +49,31 @@ class DictionaryStore:
             raise ValueError("Dictionary file must contain an object")
         return {str(k): str(v) for k, v in data.items()}
 
-    def save(self, mapping: Dict[str, str]) -> None:
-        tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
-        try:
-            with tmp_path.open("w", encoding="utf-8") as f:
-                json.dump(mapping, f, ensure_ascii=False, indent=2, sort_keys=True)
-            tmp_path.replace(self.path)
-        finally:
-            if tmp_path.exists():
-                tmp_path.unlink()
+    def save(self, mapping: Dict[str, str]) -> Dict[str, str]:
+        """Merge new terms atomically, preserving already registered mappings."""
+        with self.path.with_suffix(self.path.suffix + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            merged = dict(mapping)
+            merged.update(self.load())
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=self.path.parent,
+                    prefix=self.path.name + ".", suffix=".tmp", delete=False,
+                ) as f:
+                    tmp_path = Path(f.name)
+                    json.dump(merged, f, ensure_ascii=False, indent=2, sort_keys=True)
+                tmp_path.replace(self.path)
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink()
+            return merged
 
 
 class DynamicConlangGenerator:
     def __init__(self, store: DictionaryStore, rules: RuleSet | None = None) -> None:
         self.store = store
         self.rules = rules or RuleSet()
-        self.dictionary = self.store.load()
-        self._lock = threading.RLock()
         self.seed_lexicon: Dict[str, str] = {
             "wolf": "vorak",
             "dragon": "vrax",
@@ -73,6 +82,10 @@ class DynamicConlangGenerator:
             "see": "mir",
             "yesterday": "nava",
         }
+
+    @property
+    def dictionary(self) -> Dict[str, str]:
+        return self.store.load()
 
     def persist(self) -> None:
         self.store.save(self.dictionary)
@@ -116,24 +129,29 @@ class DynamicConlangGenerator:
         return self._apply_phonology(normalized)
 
     def register_term(self, japanese_term: str, gloss_parts: Iterable[str]) -> str:
-        with self._lock:
-            if japanese_term in self.dictionary:
-                return self.dictionary[japanese_term]
+        if not isinstance(japanese_term, str) or not japanese_term.strip():
+            raise ValueError("jp must be a non-empty string")
+        if isinstance(gloss_parts, (str, bytes, dict)):
+            raise ValueError("gloss must be a list of non-empty strings")
+        try:
+            gloss_parts = list(gloss_parts)
+        except TypeError as exc:
+            raise ValueError("gloss must be a list of non-empty strings") from exc
+        if not gloss_parts or any(not isinstance(part, str) or not part.strip() for part in gloss_parts):
+            raise ValueError("gloss must be a list of non-empty strings")
 
-            parts = [self.generate_word_from_gloss(part) for part in gloss_parts]
-            if not parts:
-                raise ValueError("gloss_parts must contain at least one term")
+        dictionary = self.dictionary
+        if japanese_term in dictionary:
+            return dictionary[japanese_term]
 
-            if len(parts) == 1:
-                generated = parts[0]
-            else:
-                generated = f"{parts[0].capitalize()}-{'-'.join(parts[1:])}"
+        parts = [self.generate_word_from_gloss(part) for part in gloss_parts]
+        if len(parts) == 1:
+            generated = parts[0]
+        else:
+            generated = f"{parts[0].capitalize()}-{'-'.join(parts[1:])}"
 
-            next_dictionary = dict(self.dictionary)
-            next_dictionary[japanese_term] = generated
-            self.store.save(next_dictionary)
-            self.dictionary = next_dictionary
-            return generated
+        saved = self.store.save({japanese_term: generated})
+        return saved[japanese_term]
 
     def derive_word(self, base: str, category: str) -> str:
         suffix = self.rules.derivational_suffixes.get(category)

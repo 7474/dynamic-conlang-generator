@@ -18,8 +18,10 @@ class WorkerModelRequest:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "WorkerModelRequest":
-        if not data:
+        if data is None:
             return cls()
+        if not isinstance(data, dict):
+            raise ValueError("worker must be an object")
         api_base = str(data.get("api_base", "https://api.openai.com/v1"))
         if api_base != "https://api.openai.com/v1":
             api_base = "https://api.openai.com/v1"

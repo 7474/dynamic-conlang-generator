@@ -246,6 +246,8 @@ class DcgWebApp:
 
 class _Handler(BaseHTTPRequestHandler):
     app: DcgWebApp
+    max_body_size = 1024 * 1024
+    timeout = 10
 
     def do_GET(self) -> None:  # noqa: N802
         self._handle_request("GET")
@@ -257,17 +259,36 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
     def _handle_request(self, method: str) -> None:
-        parsed = urlparse(self.path)
-        query = parse_qs(parsed.query)
-        content_length = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(content_length) if content_length else b""
-
         try:
-            status, content_type, payload = self.app.handle(method, parsed.path, query, body)
+            parsed = urlparse(self.path)
+            query = parse_qs(parsed.query)
+            lengths = self.headers.get_all("Content-Length", ["0"])
+            if (
+                len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal()
+                or self.headers.get("Transfer-Encoding") is not None
+            ):
+                raise ValueError("Invalid Content-Length or unsupported Transfer-Encoding")
+            content_length = int(lengths[0])
+            if content_length > self.max_body_size:
+                status = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+                content_type = "application/json; charset=utf-8"
+                payload = b'{"error":"request body too large"}'
+                self.close_connection = True
+            else:
+                body = self.rfile.read(content_length) if content_length else b""
+                if len(body) != content_length:
+                    raise ValueError("Incomplete request body")
+                status, content_type, payload = self.app.handle(method, parsed.path, query, body)
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            self.close_connection = True
             status = HTTPStatus.BAD_REQUEST
             content_type = "application/json; charset=utf-8"
             payload = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
+        except TimeoutError:
+            self.close_connection = True
+            status = HTTPStatus.REQUEST_TIMEOUT
+            content_type = "application/json; charset=utf-8"
+            payload = b'{"error":"request body timed out"}'
         except Exception:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             content_type = "application/json; charset=utf-8"

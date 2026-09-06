@@ -1,23 +1,24 @@
-# autolang
+# dynamic-conlang-generator
 
-`autolang` は、物語制作に合わせて語彙を段階的に成長させる人工言語生成ツール群を扱うリポジトリです。
+架空言語を運用生成するための実験・実装リポジトリです。
 
 ## Repository Scope
-- Dynamic Conlang Generator (DCG) のコンセプト・要件・設計ドキュメント
-- Web サービス化実装（翻訳、辞書、MCP、音声）
-- 実装検証用テスト
+- DCG の要件/設計
+- Web API / MCP / UI 実装
+- 辞書エクスポート・音声機能
+- テスト
 
 ## Documents
-- `/home/runner/work/autolang/autolang/docs/concept.md`
-- `/home/runner/work/autolang/autolang/docs/requirements.md`
-- `/home/runner/work/autolang/autolang/docs/design.md`
-- `/home/runner/work/autolang/autolang/docs/implementation_readiness.md`
-- `/home/runner/work/autolang/autolang/specs/openapi.yaml`
-- `/home/runner/work/autolang/autolang/specs/mcp_tools.json`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/docs/key_concerns.md`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/docs/requirements.md`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/docs/design.md`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/docs/implementation_readiness.md`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/specs/openapi.yaml`
+- `/home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator/specs/mcp_tools.json`
 
 ## Quick Start
 ```bash
-cd /home/runner/work/autolang/autolang
+cd /home/runner/work/dynamic-conlang-generator/dynamic-conlang-generator
 python -m unittest discover -s tests -p 'test_*.py'
 python -m src.autolang.web_service --host 127.0.0.1 --port 8080
 ```

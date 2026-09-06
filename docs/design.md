@@ -1,13 +1,12 @@
 # Dynamic Conlang Generator 設計（簡潔版）
 
-## モジュール
-- `dcg.py`: 辞書管理、語生成、派生語、意味翻訳
-- `pipeline.py`: 文章入力→語句抽出→不足語彙補完→翻訳
-- `ai_client.py`: OpenAI互換の語句抽出
-- `design_support.py`: 初期設計・設計見直し・語句見直し支援
-- `speech.py`: phonetic と wav 生成
-- `mcp_adapter.py`: MCPツール入口
-- `web_service.py`: API/UI入口
+## 主要関心事と担当モジュール
+- 語彙整合性: `dcg.py`
+- 翻訳運用性: `pipeline.py`, `ai_client.py`
+- 発話可能性: `speech.py`
+- AI支援: `design_support.py`
+- サービス操作性: `mcp_adapter.py`, `web_service.py`, `export.py`
+- 低コスト運用: フォールバック実装 + FaaS前提運用
 
 ## フロー
 1. 文章を解析して必要語句を抽出

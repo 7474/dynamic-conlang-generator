@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from src.autolang.dcg import DictionaryStore, DynamicConlangGenerator
 
@@ -39,6 +40,12 @@ class TestDynamicConlangGenerator(unittest.TestCase):
         output = self.dcg.translate_semantics(semantics)
         self.assertIn("vorak", output)
         self.assertTrue(output.endswith("na"))
+
+    def test_register_term_does_not_mutate_dictionary_when_save_fails(self) -> None:
+        with patch.object(self.store, "save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.dcg.register_term("竜騎士", ["dragon", "knight"])
+        self.assertNotIn("竜騎士", self.dcg.dictionary)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 import base64
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from src.autolang.mcp_adapter import DcgMcpAdapter
+from src.autolang.mcp_adapter import DcgMcpAdapter, serve_stdio
 
 
 class TestMcpAdapter(unittest.TestCase):
@@ -40,7 +42,7 @@ class TestMcpAdapter(unittest.TestCase):
             "dcg.synthesize_speech",
             {
                 "text": translated["translation"],
-                "engine": "worker",
+                "engine": "auto",
                 "worker": {"provider": "openai_compatible", "tts_model": "gpt-4o-mini-tts"},
             },
         )
@@ -76,6 +78,27 @@ class TestMcpAdapter(unittest.TestCase):
             },
         )
         self.assertIn("review", review)
+
+    def test_stdio_server_tools_list_and_call(self) -> None:
+        in_stream = io.StringIO(
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+            + json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "dcg.derive_word", "arguments": {"base": "vrax", "category": "clan"}},
+                }
+            )
+            + "\n"
+        )
+        out_stream = io.StringIO()
+        serve_stdio(self.adapter, in_stream, out_stream)
+        responses = [json.loads(line) for line in out_stream.getvalue().splitlines() if line.strip()]
+        self.assertEqual(responses[0]["id"], 1)
+        self.assertIn("tools", responses[0]["result"])
+        self.assertEqual(responses[1]["id"], 2)
+        self.assertEqual(responses[1]["result"]["content"][0]["json"]["value"], "vraxin")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import argparse
 import base64
+import json
 from pathlib import Path
+import sys
+from typing import IO
 from typing import Any, Dict
 
 from .ai_client import OpenAICompatibleTextResolver
@@ -69,7 +73,7 @@ class DcgMcpAdapter:
             text = str(arguments["text"])
             engine = str(arguments.get("engine", "local"))
             worker = WorkerModelRequest.from_dict(arguments.get("worker"))
-            if engine in {"openai", "worker"} and worker.provider == "openai_compatible":
+            if engine in {"openai", "auto", "worker"} and worker.provider == "openai_compatible":
                 try:
                     wav = synthesize_openai_compatible(text, worker.as_tts_config())
                     used = "openai"
@@ -132,3 +136,47 @@ class DcgMcpAdapter:
             return {"format": arguments["format"], "content": content}
 
         raise ValueError(f"Unsupported tool: {name}")
+
+
+def serve_stdio(adapter: DcgMcpAdapter, in_stream: IO[str], out_stream: IO[str]) -> None:
+    for line in in_stream:
+        message = line.strip()
+        if not message:
+            continue
+        try:
+            request_obj = json.loads(message)
+            req_id = request_obj.get("id")
+            method = request_obj.get("method")
+            params = request_obj.get("params", {}) or {}
+            if method == "tools/list":
+                result: dict[str, Any] = {"tools": adapter.list_tools()}
+            elif method == "tools/call":
+                name = str(params["name"])
+                arguments = params.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    raise ValueError("tools/call arguments must be an object")
+                result = {"content": [{"type": "json", "json": adapter.call_tool(name, arguments)}]}
+            else:
+                raise ValueError(f"Unsupported method: {method}")
+            response = {"jsonrpc": "2.0", "id": req_id, "result": result}
+        except Exception as exc:
+            response = {
+                "jsonrpc": "2.0",
+                "id": request_obj.get("id") if "request_obj" in locals() and isinstance(request_obj, dict) else None,
+                "error": {"code": -32000, "message": str(exc)},
+            }
+        out_stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+        out_stream.flush()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run DCG MCP stdio server")
+    parser.add_argument("--dictionary", default="dictionary/lexicon.json")
+    args = parser.parse_args()
+    adapter = DcgMcpAdapter(Path(args.dictionary))
+    serve_stdio(adapter, sys.stdin, sys.stdout)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

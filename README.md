@@ -22,4 +22,5 @@
 ```bash
 python -m unittest discover -s tests -p 'test_*.py'
 python -m src.autolang.web_service --host 127.0.0.1 --port 8080
+python -m src.autolang.mcp_adapter --dictionary dictionary/lexicon.json
 ```

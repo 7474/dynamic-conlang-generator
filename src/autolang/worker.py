@@ -20,13 +20,19 @@ class WorkerModelRequest:
     def from_dict(cls, data: dict[str, Any] | None) -> "WorkerModelRequest":
         if not data:
             return cls()
+        api_base = str(data.get("api_base", "https://api.openai.com/v1"))
+        if api_base != "https://api.openai.com/v1":
+            api_base = "https://api.openai.com/v1"
+        api_key_env = str(data.get("api_key_env", "OPENAI_API_KEY"))
+        if api_key_env != "OPENAI_API_KEY":
+            api_key_env = "OPENAI_API_KEY"
         return cls(
             provider=str(data.get("provider", "openai_compatible")),
             model=str(data.get("model", "gpt-4o-mini")),
             tts_model=str(data.get("tts_model", "gpt-4o-mini-tts")),
             tts_voice=str(data.get("tts_voice", "alloy")),
-            api_base=str(data.get("api_base", "https://api.openai.com/v1")),
-            api_key_env=str(data.get("api_key_env", "OPENAI_API_KEY")),
+            api_base=api_base,
+            api_key_env=api_key_env,
         )
 
     def as_text_config(self) -> OpenAICompatibleConfig:

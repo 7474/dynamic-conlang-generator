@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import argparse
+from html import escape
 import json
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .ai_client import OpenAICompatibleTextResolver
+from .design_support import ConlangDesignSupport
 from .dcg import DictionaryStore, DynamicConlangGenerator
 from .export import export_dictionary
 from .pipeline import DcgTextPipeline, RuleBasedTextResolver
@@ -18,7 +20,7 @@ from .worker import WorkerModelRequest
 
 def render_dictionary_html(entries: list[dict[str, str]]) -> str:
     rows = "\n".join(
-        f"<tr><td>{e['term']}</td><td>{e['conlang']}</td></tr>" for e in entries
+        f"<tr><td>{escape(e['term'])}</td><td>{escape(e['conlang'])}</td></tr>" for e in entries
     )
     return f"""<!doctype html>
 <html lang='ja'>
@@ -148,6 +150,12 @@ class DcgWebApp:
             ).encode("utf-8")
             return HTTPStatus.OK, "application/json; charset=utf-8", payload
 
+        if method == "POST" and path == "/api/v1/derive":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            value = self.generator.derive_word(str(data["base"]), str(data["category"]))
+            payload = json.dumps({"value": value}, ensure_ascii=False).encode("utf-8")
+            return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
         if method == "POST" and path == "/api/v1/translate/text":
             data: dict[str, Any] = json.loads(body.decode("utf-8"))
             worker = WorkerModelRequest.from_dict(data.get("worker"))
@@ -179,6 +187,54 @@ class DcgWebApp:
                 wav = synthesize_tone_wav(text)
             return HTTPStatus.OK, "audio/wav", wav
 
+        if method == "POST" and path == "/api/v1/design/initial":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            worker = WorkerModelRequest.from_dict(data.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.propose_initial_design(data["settings"])
+            payload = json.dumps(
+                {
+                    "mode_used": result.mode_used,
+                    "worker_provider": worker.provider,
+                    "worker_model": worker.model,
+                    "design": result.payload,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
+        if method == "POST" and path == "/api/v1/design/revise":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            worker = WorkerModelRequest.from_dict(data.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.revise_design(data["current_design"], data["revision_request"])
+            payload = json.dumps(
+                {
+                    "mode_used": result.mode_used,
+                    "worker_provider": worker.provider,
+                    "worker_model": worker.model,
+                    "design": result.payload,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
+        if method == "POST" and path == "/api/v1/design/review-lexicon":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            worker = WorkerModelRequest.from_dict(data.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.review_lexicon(data["entries"], data["review_request"])
+            payload = json.dumps(
+                {
+                    "mode_used": result.mode_used,
+                    "worker_provider": worker.provider,
+                    "worker_model": worker.model,
+                    "review": result.payload,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
         if method == "GET" and path == "/api/v1/dictionary/export":
             fmt = query.get("format", ["csv"])[0]
             content = export_dictionary(self.generator.dictionary, fmt)
@@ -206,7 +262,16 @@ class _Handler(BaseHTTPRequestHandler):
         content_length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(content_length) if content_length else b""
 
-        status, content_type, payload = self.app.handle(method, parsed.path, query, body)
+        try:
+            status, content_type, payload = self.app.handle(method, parsed.path, query, body)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            status = HTTPStatus.BAD_REQUEST
+            content_type = "application/json; charset=utf-8"
+            payload = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
+        except Exception:
+            status = HTTPStatus.INTERNAL_SERVER_ERROR
+            content_type = "application/json; charset=utf-8"
+            payload = b'{"error":"internal server error"}'
         self.send_response(int(status))
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -217,7 +282,7 @@ class _Handler(BaseHTTPRequestHandler):
 def run_server(host: str, port: int, dictionary_path: Path) -> None:
     app = DcgWebApp(dictionary_path)
     _Handler.app = app
-    server = ThreadingHTTPServer((host, port), _Handler)
+    server = HTTPServer((host, port), _Handler)
     server.serve_forever()
 
 

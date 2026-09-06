@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import json
 import re
+import threading
 from typing import Dict, Iterable, List
 
 
@@ -48,8 +49,14 @@ class DictionaryStore:
         return {str(k): str(v) for k, v in data.items()}
 
     def save(self, mapping: Dict[str, str]) -> None:
-        with self.path.open("w", encoding="utf-8") as f:
-            json.dump(mapping, f, ensure_ascii=False, indent=2, sort_keys=True)
+        tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
+        try:
+            with tmp_path.open("w", encoding="utf-8") as f:
+                json.dump(mapping, f, ensure_ascii=False, indent=2, sort_keys=True)
+            tmp_path.replace(self.path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
 
 
 class DynamicConlangGenerator:
@@ -57,6 +64,7 @@ class DynamicConlangGenerator:
         self.store = store
         self.rules = rules or RuleSet()
         self.dictionary = self.store.load()
+        self._lock = threading.RLock()
         self.seed_lexicon: Dict[str, str] = {
             "wolf": "vorak",
             "dragon": "vrax",
@@ -108,21 +116,24 @@ class DynamicConlangGenerator:
         return self._apply_phonology(normalized)
 
     def register_term(self, japanese_term: str, gloss_parts: Iterable[str]) -> str:
-        if japanese_term in self.dictionary:
-            return self.dictionary[japanese_term]
+        with self._lock:
+            if japanese_term in self.dictionary:
+                return self.dictionary[japanese_term]
 
-        parts = [self.generate_word_from_gloss(part) for part in gloss_parts]
-        if not parts:
-            raise ValueError("gloss_parts must contain at least one term")
+            parts = [self.generate_word_from_gloss(part) for part in gloss_parts]
+            if not parts:
+                raise ValueError("gloss_parts must contain at least one term")
 
-        if len(parts) == 1:
-            generated = parts[0]
-        else:
-            generated = f"{parts[0].capitalize()}-{'-'.join(parts[1:])}"
+            if len(parts) == 1:
+                generated = parts[0]
+            else:
+                generated = f"{parts[0].capitalize()}-{'-'.join(parts[1:])}"
 
-        self.dictionary[japanese_term] = generated
-        self.persist()
-        return generated
+            next_dictionary = dict(self.dictionary)
+            next_dictionary[japanese_term] = generated
+            self.store.save(next_dictionary)
+            self.dictionary = next_dictionary
+            return generated
 
     def derive_word(self, base: str, category: str) -> str:
         suffix = self.rules.derivational_suffixes.get(category)

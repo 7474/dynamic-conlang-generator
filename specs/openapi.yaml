@@ -45,9 +45,32 @@ paths:
           application/json:
             schema:
               type: object
+              required: [semantics]
+              properties:
+                semantics:
+                  type: object
       responses:
         '200':
           description: translated
+  /api/v1/derive:
+    post:
+      summary: Derive conlang word from base and category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base, category]
+              properties:
+                base:
+                  type: string
+                category:
+                  type: string
+                  enum: [clan, trait, people, child]
+      responses:
+        '200':
+          description: derived
   /api/v1/translate/text:
     post:
       summary: Translate Japanese text with vocabulary completion
@@ -70,10 +93,6 @@ paths:
                     provider:
                       type: string
                     model:
-                      type: string
-                    api_base:
-                      type: string
-                    api_key_env:
                       type: string
       responses:
         '200':
@@ -103,13 +122,69 @@ paths:
                       type: string
                     tts_voice:
                       type: string
-                    api_base:
-                      type: string
-                    api_key_env:
-                      type: string
       responses:
         '200':
           description: wav audio bytes
+  /api/v1/design/initial:
+    post:
+      summary: Propose initial language design
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [settings]
+              properties:
+                settings:
+                  type: object
+                worker:
+                  type: object
+      responses:
+        '200':
+          description: design response
+  /api/v1/design/revise:
+    post:
+      summary: Revise language design
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_design, revision_request]
+              properties:
+                current_design:
+                  type: object
+                revision_request:
+                  type: object
+                worker:
+                  type: object
+      responses:
+        '200':
+          description: design response
+  /api/v1/design/review-lexicon:
+    post:
+      summary: Review lexicon changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entries, review_request]
+              properties:
+                entries:
+                  type: array
+                  items:
+                    type: object
+                review_request:
+                  type: object
+                worker:
+                  type: object
+      responses:
+        '200':
+          description: review response
   /api/v1/dictionary/export:
     get:
       summary: Export dictionary table

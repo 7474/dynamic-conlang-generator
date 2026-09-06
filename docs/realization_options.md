@@ -180,16 +180,16 @@ B を採り、JSON スキーマと CLI の入出力を A の契約（`docs/desig
 | 無人運用 | 当面は人が Claude Code で回す。夜間バッチが要るなら `nightly` を足す |
 | 辞書が数千語になったときの JSON | 1言語1ファイルで問題ない規模。超えたら意味場ごとに分割 |
 
-## 9. 推奨
+## 9. 推奨と決定
 
-方式C（B から始める）を推奨する。理由は次の3点。
+方式C（B から始める）を推奨し、作者の判断で採用が決まった。理由は次の3点。
 
 1. 要件の目標は変えずに、実装量を Phase 5〜10 の全実装から「CLI の数コマンド＋Skills の手順書＋Actions 2本」に落とせる。CLI 核は既存の `src/autolang` の延長で、辞書 JSON の配置と形式も現行のまま使える
 2. 正典管理（方針6）と語彙固定（方針1）は、自前のストアより git と PR のほうが自然に、かつ監査性高く担保できる
 3. JSON スキーマと CLI 入出力を `docs/design.md` 2章の契約に合わせておけば、後で MCP や Web API で包む道が閉じない
 
-採る場合に要る作業:
-- `docs/requirements.md` の FR-07 / FR-08 / NFR-02 / NFR-04 / NFR-06 を 5 章の読み替えで書き直す
-- `docs/design.md` に方式Bの配置（CLI・Skills・Actions・Pages）を記し、Web API / MCP は「方式Cで包む対象」として契約だけ残す
-- `docs/implementation_readiness.md` の Phase 5〜10 を、CLI 核の拡張 → lint → Skills → Actions の順に組み替える
-- `specs/openapi.yaml` / `specs/mcp_tools.json` は方式Cの契約として残し、契約テストは CLI の JSON 入出力に対して回す
+採用に伴い反映した内容:
+- `docs/requirements.md`: FR-01 履歴を git に、FR-04 仮登録を PR に、FR-07 を CLI / Skills / 包装に、FR-08 を辞書サイト・PR・Skills に、FR-10 を翻訳履歴ファイルに、NFR-01〜06 を 5 章の読み替えで書き直した
+- `docs/design.md`: 1 章に全体像・Skills・Actions・環境変数、2.4 を git 履歴規約、3.11 に `lint`、4〜6 章を認可・可観測性・包装契約に書き直した
+- `docs/implementation_readiness.md`: Phase 5〜10 を データ形式と CLI 核 → 語生成ツール → Skills → GitHub → 品質 → 包装（必要時）に組み替えた
+- `specs/openapi.yaml` / `specs/mcp_tools.json` は包装契約として残す。契約テストは Phase 5 で CLI の JSON 入出力に対して回すよう移す

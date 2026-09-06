@@ -48,6 +48,49 @@ class TestMcpAdapter(unittest.TestCase):
         raw = base64.b64decode(speech["audio_base64"])
         self.assertTrue(raw.startswith(b"RIFF"))
 
+    def test_delegate_development_task(self) -> None:
+        result = self.adapter.call_tool(
+            "dcg.delegate_development_task",
+            {
+                "task_title": "Improve conlang phonology rules",
+                "task_description": "Refine replacement table for better pronounceability.",
+                "acceptance_criteria": ["Rules updated", "Tests added"],
+                "constraints": ["Keep compatibility"],
+                "preferred_worker": "luna",
+            },
+        )
+        self.assertEqual(result["worker"], "luna")
+        self.assertIn("Improve conlang phonology rules", result["delegation_prompt"])
+
+    def test_design_and_review_support(self) -> None:
+        initial = self.adapter.call_tool(
+            "dcg.design_initial_language",
+            {
+                "settings": {"genre": "fantasy", "tone": "elegant"},
+                "worker": {"provider": "openai_compatible", "model": "gpt-4o-mini"},
+            },
+        )
+        self.assertIn("design", initial)
+        self.assertIn("model_language", initial["design"])
+
+        revised = self.adapter.call_tool(
+            "dcg.revise_language_design",
+            {
+                "current_design": initial["design"],
+                "revision_request": {"request": "Make battle terms harsher"},
+            },
+        )
+        self.assertIn("design", revised)
+
+        review = self.adapter.call_tool(
+            "dcg.review_lexicon_changes",
+            {
+                "entries": [{"term": "狼", "conlang": "vorak"}],
+                "review_request": {"goal": "consistency"},
+            },
+        )
+        self.assertIn("review", review)
+
 
 if __name__ == "__main__":
     unittest.main()

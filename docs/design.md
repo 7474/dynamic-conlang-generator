@@ -11,6 +11,10 @@
   - 音韻表現生成、音声wav生成（OpenAI互換TTS + ローカルフォールバック）
 - `src/autolang/worker.py`
   - ワーカーモデル委譲設定（provider/model/tts_model/api_base）
+- `src/autolang/design_support.py`
+  - 初期構成設計・設計改訂・語句/語形見直しのAI支援
+- `src/autolang/development_delegate.py`
+  - 開発タスクを sonnet/luna へ委譲するためのパケット生成
 - `src/autolang/web_service.py`
   - Web API/UI
 - `src/autolang/mcp_adapter.py`
@@ -44,6 +48,10 @@
 ## MCPツール
 - `dcg.translate_text`
 - `dcg.synthesize_speech`
+- `dcg.delegate_development_task`
+- `dcg.design_initial_language`
+- `dcg.revise_language_design`
+- `dcg.review_lexicon_changes`
 - 既存辞書関連ツール群
 
 ## FaaS最小コスト方針

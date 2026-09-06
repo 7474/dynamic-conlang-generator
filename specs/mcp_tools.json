@@ -1,16 +1,26 @@
 {
   "server": "autolang-dcg",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "tools": [
     {
       "name": "dcg.register_term",
       "description": "Register JP term from gloss parts",
       "inputSchema": {
         "type": "object",
-        "required": ["jp", "gloss"],
+        "required": [
+          "jp",
+          "gloss"
+        ],
         "properties": {
-          "jp": { "type": "string" },
-          "gloss": { "type": "array", "items": { "type": "string" } }
+          "jp": {
+            "type": "string"
+          },
+          "gloss": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -19,10 +29,23 @@
       "description": "Derive a word from base and category",
       "inputSchema": {
         "type": "object",
-        "required": ["base", "category"],
+        "required": [
+          "base",
+          "category"
+        ],
         "properties": {
-          "base": { "type": "string" },
-          "category": { "type": "string", "enum": ["clan", "trait", "people", "child"] }
+          "base": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "clan",
+              "trait",
+              "people",
+              "child"
+            ]
+          }
         }
       }
     },
@@ -31,9 +54,13 @@
       "description": "Translate semantic slots into conlang sequence",
       "inputSchema": {
         "type": "object",
-        "required": ["semantics"],
+        "required": [
+          "semantics"
+        ],
         "properties": {
-          "semantics": { "type": "object" }
+          "semantics": {
+            "type": "object"
+          }
         }
       }
     },
@@ -42,11 +69,25 @@
       "description": "Translate Japanese text with automatic vocabulary completion",
       "inputSchema": {
         "type": "object",
-        "required": ["text"],
+        "required": [
+          "text"
+        ],
         "properties": {
-          "text": { "type": "string" },
-          "mode": { "type": "string", "enum": ["auto", "ai", "rule", "worker"] },
-          "worker": { "type": "object" }
+          "text": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ai",
+              "rule",
+              "worker"
+            ]
+          },
+          "worker": {
+            "type": "object"
+          }
         }
       }
     },
@@ -55,11 +96,128 @@
       "description": "Generate playable wav audio from conlang text",
       "inputSchema": {
         "type": "object",
-        "required": ["text"],
+        "required": [
+          "text"
+        ],
         "properties": {
-          "text": { "type": "string" },
-          "engine": { "type": "string", "enum": ["auto", "openai", "local", "worker"] },
-          "worker": { "type": "object" }
+          "text": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "openai",
+              "local",
+              "worker"
+            ]
+          },
+          "worker": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "dcg.delegate_development_task",
+      "description": "Create delegation packet for development worker models (sonnet/luna).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "task_title",
+          "task_description"
+        ],
+        "properties": {
+          "task_title": {
+            "type": "string"
+          },
+          "task_description": {
+            "type": "string"
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "preferred_worker": {
+            "type": "string",
+            "enum": [
+              "sonnet",
+              "luna"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "dcg.design_initial_language",
+      "description": "Generate initial conlang configuration from project settings.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "settings"
+        ],
+        "properties": {
+          "settings": {
+            "type": "object"
+          },
+          "worker": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "dcg.revise_language_design",
+      "description": "Review and revise conlang design using AI or fallback heuristics.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "current_design",
+          "revision_request"
+        ],
+        "properties": {
+          "current_design": {
+            "type": "object"
+          },
+          "revision_request": {
+            "type": "object"
+          },
+          "worker": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "dcg.review_lexicon_changes",
+      "description": "Review word mappings and inflection changes for consistency.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "entries",
+          "review_request"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "review_request": {
+            "type": "object"
+          },
+          "worker": {
+            "type": "object"
+          }
         }
       }
     },
@@ -76,9 +234,17 @@
       "description": "Export dictionary as CSV or TSV",
       "inputSchema": {
         "type": "object",
-        "required": ["format"],
+        "required": [
+          "format"
+        ],
         "properties": {
-          "format": { "type": "string", "enum": ["csv", "tsv"] }
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv"
+            ]
+          }
         }
       }
     }

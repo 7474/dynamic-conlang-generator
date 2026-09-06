@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Any, Dict
 
 from .ai_client import OpenAICompatibleTextResolver
+from .design_support import ConlangDesignSupport
 from .dcg import DictionaryStore, DynamicConlangGenerator
+from .development_delegate import DevelopmentDelegationRequest, build_worker_delegation_packet
 from .export import export_dictionary
 from .pipeline import DcgTextPipeline, RuleBasedTextResolver
 from .speech import synthesize_openai_compatible, synthesize_tone_wav, to_phonetic
@@ -23,6 +25,10 @@ class DcgMcpAdapter:
             {"name": "dcg.translate_semantics", "required": ["semantics"]},
             {"name": "dcg.translate_text", "required": ["text"]},
             {"name": "dcg.synthesize_speech", "required": ["text"]},
+            {"name": "dcg.delegate_development_task", "required": ["task_title", "task_description"]},
+            {"name": "dcg.design_initial_language", "required": ["settings"]},
+            {"name": "dcg.revise_language_design", "required": ["current_design", "revision_request"]},
+            {"name": "dcg.review_lexicon_changes", "required": ["entries", "review_request"]},
             {"name": "dcg.list_dictionary", "required": []},
             {"name": "dcg.export_dictionary", "required": ["format"]},
         ]
@@ -81,6 +87,43 @@ class DcgMcpAdapter:
                 "worker_tts_model": worker.tts_model if used == "openai" else "local-fallback",
                 "audio_base64": base64.b64encode(wav).decode("ascii"),
                 "mime_type": "audio/wav",
+            }
+
+        if name == "dcg.delegate_development_task":
+            req = DevelopmentDelegationRequest.from_dict(arguments)
+            return build_worker_delegation_packet(req)
+
+        if name == "dcg.design_initial_language":
+            worker = WorkerModelRequest.from_dict(arguments.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.propose_initial_design(arguments["settings"])
+            return {
+                "mode_used": result.mode_used,
+                "worker_provider": worker.provider,
+                "worker_model": worker.model,
+                "design": result.payload,
+            }
+
+        if name == "dcg.revise_language_design":
+            worker = WorkerModelRequest.from_dict(arguments.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.revise_design(arguments["current_design"], arguments["revision_request"])
+            return {
+                "mode_used": result.mode_used,
+                "worker_provider": worker.provider,
+                "worker_model": worker.model,
+                "design": result.payload,
+            }
+
+        if name == "dcg.review_lexicon_changes":
+            worker = WorkerModelRequest.from_dict(arguments.get("worker"))
+            support = ConlangDesignSupport(worker)
+            result = support.review_lexicon(arguments["entries"], arguments["review_request"])
+            return {
+                "mode_used": result.mode_used,
+                "worker_provider": worker.provider,
+                "worker_model": worker.model,
+                "review": result.payload,
             }
 
         if name == "dcg.list_dictionary":

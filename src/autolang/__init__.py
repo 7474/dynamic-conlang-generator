@@ -1,5 +1,15 @@
 """autolang package."""
 
-from .dcg import DynamicConlangGenerator, DictionaryStore, RuleSet
+from .dcg import (
+    DictionaryStore,
+    DictionaryStoreProtocol,
+    DynamicConlangGenerator,
+    RuleSet,
+)
 
-__all__ = ["DynamicConlangGenerator", "DictionaryStore", "RuleSet"]
+__all__ = [
+    "DynamicConlangGenerator",
+    "DictionaryStore",
+    "DictionaryStoreProtocol",
+    "RuleSet",
+]

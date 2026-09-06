@@ -1,6 +1,6 @@
 {
   "server": "autolang-dcg",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "tools": [
     {
       "name": "dcg.register_term",
@@ -66,7 +66,7 @@
     },
     {
       "name": "dcg.translate_text",
-      "description": "Translate Japanese text with automatic vocabulary completion",
+      "description": "Translate Japanese text with automatic vocabulary completion; unregistered terms are added to the dictionary and reported in added_terms.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -83,10 +83,37 @@
               "ai",
               "rule",
               "worker"
-            ]
+            ],
+            "default": "auto",
+            "description": "auto/ai/worker try the AI resolver first and fall back to rules on failure."
           },
           "worker": {
-            "type": "object"
+            "type": "object",
+            "description": "AI/TTS connection settings. api_base and api_key_env are only honoured when the operator allow-listed them via DCG_API_BASE / DCG_API_KEY_ENV / DCG_ALLOWED_API_BASES / DCG_ALLOWED_API_KEY_ENVS; otherwise the server default is used.",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "default": "openai_compatible"
+              },
+              "model": {
+                "type": "string",
+                "default": "gpt-4o-mini"
+              },
+              "tts_model": {
+                "type": "string",
+                "default": "gpt-4o-mini-tts"
+              },
+              "tts_voice": {
+                "type": "string",
+                "default": "alloy"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "api_key_env": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -110,10 +137,37 @@
               "openai",
               "local",
               "worker"
-            ]
+            ],
+            "default": "local",
+            "description": "auto/openai/worker use the configured TTS and fall back to local synthesis."
           },
           "worker": {
-            "type": "object"
+            "type": "object",
+            "description": "AI/TTS connection settings. api_base and api_key_env are only honoured when the operator allow-listed them via DCG_API_BASE / DCG_API_KEY_ENV / DCG_ALLOWED_API_BASES / DCG_ALLOWED_API_KEY_ENVS; otherwise the server default is used.",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "default": "openai_compatible"
+              },
+              "model": {
+                "type": "string",
+                "default": "gpt-4o-mini"
+              },
+              "tts_model": {
+                "type": "string",
+                "default": "gpt-4o-mini-tts"
+              },
+              "tts_voice": {
+                "type": "string",
+                "default": "alloy"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "api_key_env": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -131,7 +185,32 @@
             "type": "object"
           },
           "worker": {
-            "type": "object"
+            "type": "object",
+            "description": "AI/TTS connection settings. api_base and api_key_env are only honoured when the operator allow-listed them via DCG_API_BASE / DCG_API_KEY_ENV / DCG_ALLOWED_API_BASES / DCG_ALLOWED_API_KEY_ENVS; otherwise the server default is used.",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "default": "openai_compatible"
+              },
+              "model": {
+                "type": "string",
+                "default": "gpt-4o-mini"
+              },
+              "tts_model": {
+                "type": "string",
+                "default": "gpt-4o-mini-tts"
+              },
+              "tts_voice": {
+                "type": "string",
+                "default": "alloy"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "api_key_env": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -153,7 +232,32 @@
             "type": "object"
           },
           "worker": {
-            "type": "object"
+            "type": "object",
+            "description": "AI/TTS connection settings. api_base and api_key_env are only honoured when the operator allow-listed them via DCG_API_BASE / DCG_API_KEY_ENV / DCG_ALLOWED_API_BASES / DCG_ALLOWED_API_KEY_ENVS; otherwise the server default is used.",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "default": "openai_compatible"
+              },
+              "model": {
+                "type": "string",
+                "default": "gpt-4o-mini"
+              },
+              "tts_model": {
+                "type": "string",
+                "default": "gpt-4o-mini-tts"
+              },
+              "tts_voice": {
+                "type": "string",
+                "default": "alloy"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "api_key_env": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -178,7 +282,32 @@
             "type": "object"
           },
           "worker": {
-            "type": "object"
+            "type": "object",
+            "description": "AI/TTS connection settings. api_base and api_key_env are only honoured when the operator allow-listed them via DCG_API_BASE / DCG_API_KEY_ENV / DCG_ALLOWED_API_BASES / DCG_ALLOWED_API_KEY_ENVS; otherwise the server default is used.",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "default": "openai_compatible"
+              },
+              "model": {
+                "type": "string",
+                "default": "gpt-4o-mini"
+              },
+              "tts_model": {
+                "type": "string",
+                "default": "gpt-4o-mini-tts"
+              },
+              "tts_voice": {
+                "type": "string",
+                "default": "alloy"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "api_key_env": {
+                "type": "string"
+              }
+            }
           }
         }
       }
@@ -205,7 +334,8 @@
             "enum": [
               "csv",
               "tsv"
-            ]
+            ],
+            "default": "csv"
           }
         }
       }

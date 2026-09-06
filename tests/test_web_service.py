@@ -79,9 +79,14 @@ class TestWebService(unittest.TestCase):
             },
             ensure_ascii=False,
         ).encode("utf-8")
+        response = self.app.handle_request("POST", "/api/v1/speech", {}, speech_payload)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.content_type, "audio/wav")
+        self.assertTrue(response.body.startswith(b"RIFF"))
+        self.assertEqual(response.headers["X-DCG-Engine"], "local")
+
         status, ctype, body = self.app.handle("POST", "/api/v1/speech", {}, speech_payload)
-        self.assertEqual(status, 200)
-        self.assertEqual(ctype, "audio/wav")
+        self.assertEqual((status, ctype), (200, "audio/wav"))
         self.assertTrue(body.startswith(b"RIFF"))
 
     def test_derive_and_design_endpoints(self) -> None:
@@ -176,12 +181,36 @@ class TestHttpHandler(unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertIn("error", body)
 
-    def test_unknown_fallback_text_returns_400(self) -> None:
+    def test_unknown_text_is_completed_by_rule_fallback(self) -> None:
         status, body = self.request(
             "/api/v1/translate/text", json.dumps({"text": "猫が走る", "mode": "worker"}).encode()
         )
-        self.assertEqual(status, 400)
-        self.assertIn("Unsupported input", body["error"])
+        self.assertEqual(status, 200)
+        self.assertEqual(body["mode_used"], "rule")
+        self.assertEqual(body["ordered_terms"], ["猫", "走"])
+        self.assertEqual({x["term"] for x in body["added_terms"]}, {"猫", "走"})
+        self.assertEqual(len(body["translation"].split()), 2)
+
+    def test_empty_text_returns_400(self) -> None:
+        for payload in [{"text": ""}, {"text": "  "}, {"text": "。"}, {"text": 5}]:
+            with self.subTest(payload=payload):
+                status, body = self.request(
+                    "/api/v1/translate/text", json.dumps(payload).encode()
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("error", body)
+
+    def test_non_object_payloads_return_400(self) -> None:
+        for path, payload in [
+            ("/api/v1/translate", {"semantics": "wolf"}),
+            ("/api/v1/design/initial", {"settings": "fantasy"}),
+            ("/api/v1/design/review-lexicon", {"entries": {}, "review_request": {}}),
+            ("/api/v1/dictionary", ["not", "an", "object"]),
+        ]:
+            with self.subTest(path=path, payload=payload):
+                status, body = self.request(path, json.dumps(payload).encode())
+                self.assertEqual(status, 400)
+                self.assertIn("error", body)
 
     def test_normal_request_and_malformed_json(self) -> None:
         status, _ = self.request(

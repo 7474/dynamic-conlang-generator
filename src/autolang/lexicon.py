@@ -311,6 +311,7 @@ class LexiconService:
 
         gloss_list = [str(g).strip() for g in (gloss or []) if str(g).strip()]
         level = self._wear_level(word_kind, pos)
+        new_roots: dict[str, Root] = {}
         if passthrough:
             entry = Entry(conlang=None, gloss=gloss_list, pos=pos or "proper", field=field, origin="manual",
                           status=status, passthrough=True, aliases=list(aliases), introduced_in=introduced_in,
@@ -348,12 +349,13 @@ class LexiconService:
                           etymology={"root": candidate.root, "steps": steps, "loan_from": candidate.loan_from},
                           aliases=list(aliases), introduced_in=introduced_in, note=note,
                           design_version=self.design_version)
-            self.add_roots(candidate.new_roots)
+            new_roots = candidate.new_roots
 
         problems = entry.problems(term)
         if problems:
             raise ValueError("; ".join(problems))
         self.entries[term] = entry
+        self.add_roots(new_roots)  # 語根は語と同じ書き込みで保存する（docs/design.md 7）
         self._save()
         return entry
 

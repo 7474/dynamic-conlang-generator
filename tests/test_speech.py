@@ -5,9 +5,12 @@ import unittest
 import wave
 from unittest.mock import patch
 
+from src.autolang.design import default_design
 from src.autolang.speech import (
     OpenAICompatibleTTSConfig,
     is_wav,
+    pronunciation_guide,
+    syllabify,
     synthesize_openai_compatible,
     synthesize_tone_wav,
     synthesize_with_fallback,
@@ -26,6 +29,51 @@ class TestSpeech(unittest.TestCase):
     def test_phonetic(self) -> None:
         p = to_phonetic("Vrax-kenor")
         self.assertIn(".", p)
+
+    def test_phonetic_splits_by_syllable(self) -> None:
+        """FR-05: 1 文字ずつではなく音節で区切る（docs/design.md 3.5-1）。"""
+        design = default_design()
+        self.assertEqual(
+            to_phonetic("nava sylva vorak mir na", design),
+            "na.va | syl.va | vo.rak | mir | na",
+        )
+        self.assertEqual(syllabify("vorak", design), ["vo", "rak"])
+
+    def test_syllable_split_follows_the_design(self) -> None:
+        """音節構造は言語設計の onsets/nuclei に従う。"""
+        design = default_design()
+        design["syllable"] = {"onsets": ["v", "k", "r"], "nuclei": ["a", "o"], "codas": ["", "k"]}
+        # y は核に無いので子音扱いになり、核は a/o だけ。頭子音は最大 1 音
+        self.assertEqual(syllabify("vorykav", design), ["vory", "kav"])
+        # 既定の設計では y は核なので割り方が変わる
+        self.assertEqual(syllabify("vorykav", default_design()), ["vo", "ry", "kav"])
+
+    def test_phonetic_passthrough_and_gap_marker(self) -> None:
+        """透過語は綴りのまま、欠落マーカーは休止（FR-05）。"""
+        design = default_design()
+        text = "nava — Tokyo vorak"
+        rendered = to_phonetic(text, design, gap_marker="—", passthrough=["Tokyo"])
+        self.assertEqual(rendered, "na.va | … | Tokyo | vo.rak")
+
+    def test_pronunciation_guide_is_deterministic(self) -> None:
+        """NFR-02: 同じ入力は常に同じ発音ガイドになる。"""
+        design = default_design()
+        first = pronunciation_guide("nava sylva vorak", design)
+        second = pronunciation_guide("nava sylva vorak", design)
+        self.assertEqual(first, second)
+        self.assertEqual(first, "na.va | sil.va | vo.ɾak")
+
+    def test_pronunciation_guide_maps_digraphs_first(self) -> None:
+        """多字素は 1 字素より先に置換する（ch/sh/th、c→k、x→ks、y→j）。"""
+        self.assertEqual(pronunciation_guide("chan"), "tʃan")
+        self.assertEqual(pronunciation_guide("shar"), "ʃaɾ")
+        self.assertEqual(pronunciation_guide("thal"), "θal")
+        self.assertEqual(pronunciation_guide("cax"), "kaks")
+        self.assertEqual(pronunciation_guide("yara"), "ja.ɾa")
+
+    def test_pronunciation_guide_passthrough_and_gap_marker(self) -> None:
+        rendered = pronunciation_guide("vorak — Tokyo", passthrough=["tokyo"], gap_marker="—")
+        self.assertEqual(rendered, "vo.ɾak | … | Tokyo")
 
     def test_local_wav(self) -> None:
         data = synthesize_tone_wav("vrax")

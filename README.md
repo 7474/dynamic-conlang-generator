@@ -17,6 +17,7 @@
 - `docs/implementation_readiness.md`
 - `docs/implementation_prompt.md`
 - `docs/spec_review.md`（仕様レビューと見直し項目）
+- `docs/realization_options.md`（実現方式の比較: コアシステム / Skills＋CLI＋GitHub）
 - `specs/openapi.yaml`
 - `specs/mcp_tools.json`
 

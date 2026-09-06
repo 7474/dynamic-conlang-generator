@@ -15,6 +15,7 @@
 - `docs/design.md`
 - `docs/implementation_readiness.md`
 - `docs/implementation_prompt.md`
+- `docs/spec_review.md`（仕様レビューと見直し項目）
 - `specs/openapi.yaml`
 - `specs/mcp_tools.json`
 

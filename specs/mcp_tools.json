@@ -1,0 +1,60 @@
+{
+  "server": "autolang-dcg",
+  "version": "0.1.0",
+  "tools": [
+    {
+      "name": "dcg.register_term",
+      "description": "Register JP term from gloss parts",
+      "inputSchema": {
+        "type": "object",
+        "required": ["jp", "gloss"],
+        "properties": {
+          "jp": { "type": "string" },
+          "gloss": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "dcg.derive_word",
+      "description": "Derive a word from base and category",
+      "inputSchema": {
+        "type": "object",
+        "required": ["base", "category"],
+        "properties": {
+          "base": { "type": "string" },
+          "category": { "type": "string", "enum": ["clan", "trait", "people", "child"] }
+        }
+      }
+    },
+    {
+      "name": "dcg.translate_semantics",
+      "description": "Translate semantic slots into conlang sequence",
+      "inputSchema": {
+        "type": "object",
+        "required": ["semantics"],
+        "properties": {
+          "semantics": { "type": "object" }
+        }
+      }
+    },
+    {
+      "name": "dcg.list_dictionary",
+      "description": "List dictionary entries",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "dcg.export_dictionary",
+      "description": "Export dictionary as CSV or TSV",
+      "inputSchema": {
+        "type": "object",
+        "required": ["format"],
+        "properties": {
+          "format": { "type": "string", "enum": ["csv", "tsv"] }
+        }
+      }
+    }
+  ]
+}

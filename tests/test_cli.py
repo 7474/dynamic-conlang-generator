@@ -18,6 +18,10 @@ class CliCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.work = Path(self.tmp.name)
         self.root = self.work / "dictionary"
+        # LLM 経路を止めて決定的な fallback だけを見る（docs/design.md 3.4、NFR-01）。
+        env = patch.dict(os.environ, {"DCG_API_KEY_ENV": "OPENAI_API_KEY", "OPENAI_API_KEY": ""}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
 
     def dcg(self, *args: str, expect: int = 0, language: str | None = None) -> dict:
         argv = ["--root", str(self.root)]
@@ -39,6 +43,9 @@ class TestCliContract(CliCase):
         self.dcg("register", "城", "--status", "provisional", "--introduced-in", "ep01")
         self.dcg("translate", "狼を見た", "--introduced-in", "ep01")
         self.dcg("export-language", "--out", str(self.work / "bundle.json"))
+        (self.work / "review.json").write_text(
+            json.dumps({"suggestions": [{"term": "狼", "current": "vorakh", "suggested": "vorakhu", "reason": "sample"}]},
+                       ensure_ascii=False), encoding="utf-8")
         samples = {
             "list-languages": [],
             "create-language": ["--id", "second"],
@@ -66,6 +73,21 @@ class TestCliContract(CliCase):
             "translate-semantics": ['{"object": "wolf", "past": true}'],
             "analyze": ["昨日森で狼を見た"],
             "speech": ["vorak", "--out", str(self.work / "s.wav")],
+            "propose": ["剣", "sword", "--n", "2"],
+            "coin-name": ["place", "--parts", "ash;forest", "--origin", "灰の森"],
+            "wear": ["vorakan", "--level", "2"],
+            "borrow": ["kaffee", "--from", "german"],
+            "map": ["vorak"],
+            "preview": ["--gloss", "wolf;forest", "--n", "2"],
+            "families": [],
+            "derive-language": ["--id", "child", "--parent", "default", "--phonology", "v>w", "--inherit"],
+            "inherit": ["--dry-run"],
+            "search": ["狼"],
+            "propose-derivation": ["--parent", "default"],
+            "review": [],
+            "apply-review": [str(self.work / "review.json"), "--dry-run"],
+            "grammar": [],
+            "site": ["--out", str(self.work / "site")],
         }
         names = [c["name"] for c in SPEC["commands"]]
         self.assertEqual(sorted(names), sorted(samples), "spec and test samples must list the same commands")

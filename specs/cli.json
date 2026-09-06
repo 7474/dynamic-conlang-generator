@@ -1,7 +1,7 @@
 {
   "name": "dcg",
-  "version": "0.5.0",
-  "description": "Deterministic CLI core. Every command prints one JSON object. Exit 0 success, 1 error ({\"error\": ...}), 2 lint errors. Global options: --root DIR (default 'dictionary'), --language ID (default 'default'; required when DCG_REQUIRE_LANGUAGE_ID=1).",
+  "version": "0.6.0",
+  "description": "Deterministic CLI core. Every command prints one JSON object. Exit 0 success, 1 error ({\"error\": ...}), 2 lint errors. Global options: --root DIR (default 'dictionary'), --language ID (default 'default'; required when DCG_REQUIRE_LANGUAGE_ID=1). List values are ';' separated. Commands with --register only write to the lexicon when it is given; 'writes_when' names that flag.",
   "commands": [
     {
       "name": "list-languages",
@@ -337,13 +337,239 @@
       "args": [
         "text",
         "--out",
-        "--engine"
+        "--engine",
+        "--voice",
+        "--guide",
+        "--no-guide"
       ],
       "output_keys": [
         "out",
         "engine_used",
         "bytes",
-        "phonetic"
+        "phonetic",
+        "guide"
+      ],
+      "writes": false
+    },
+    {
+      "name": "propose",
+      "args": [
+        "term",
+        "gloss...",
+        "--field",
+        "--pos",
+        "--n",
+        "--method",
+        "--register",
+        "--status",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "term",
+        "field",
+        "candidates"
+      ],
+      "writes": true,
+      "writes_when": "--register"
+    },
+    {
+      "name": "coin-name",
+      "args": [
+        "kind",
+        "--origin",
+        "--parts",
+        "--pattern",
+        "--n",
+        "--register",
+        "--term",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "kind",
+        "pattern",
+        "parts",
+        "candidates"
+      ],
+      "writes": true,
+      "writes_when": "--register"
+    },
+    {
+      "name": "wear",
+      "args": [
+        "form",
+        "--kind",
+        "--level"
+      ],
+      "output_keys": [
+        "form",
+        "worn",
+        "steps"
+      ],
+      "writes": false
+    },
+    {
+      "name": "borrow",
+      "args": [
+        "form",
+        "--from",
+        "--term",
+        "--register",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "source_language",
+        "source_form",
+        "form",
+        "steps"
+      ],
+      "writes": true,
+      "writes_when": "--register"
+    },
+    {
+      "name": "map",
+      "args": [
+        "form"
+      ],
+      "output_keys": [
+        "form",
+        "mapped",
+        "parent_language_id"
+      ],
+      "writes": false
+    },
+    {
+      "name": "preview",
+      "args": [
+        "--design",
+        "--gloss",
+        "--n"
+      ],
+      "output_keys": [
+        "design",
+        "samples"
+      ],
+      "writes": false
+    },
+    {
+      "name": "families",
+      "args": [
+        "--field"
+      ],
+      "output_keys": [
+        "language_id",
+        "families"
+      ],
+      "writes": false
+    },
+    {
+      "name": "derive-language",
+      "args": [
+        "--id",
+        "--name",
+        "--parent",
+        "--phonology",
+        "--suffix",
+        "--inherit",
+        "--design"
+      ],
+      "output_keys": [
+        "created",
+        "derivation",
+        "inherited"
+      ],
+      "writes": true
+    },
+    {
+      "name": "inherit",
+      "args": [
+        "--introduced-in",
+        "--dry-run"
+      ],
+      "output_keys": [
+        "language_id",
+        "inherited",
+        "count"
+      ],
+      "writes": true
+    },
+    {
+      "name": "search",
+      "args": [
+        "query",
+        "--status",
+        "--pos",
+        "--introduced-in",
+        "--field",
+        "--root",
+        "--limit"
+      ],
+      "output_keys": [
+        "query",
+        "count",
+        "results"
+      ],
+      "writes": false
+    },
+    {
+      "name": "propose-derivation",
+      "args": [
+        "--parent"
+      ],
+      "output_keys": [
+        "parent_language_id",
+        "derivation",
+        "mode_used"
+      ],
+      "writes": false
+    },
+    {
+      "name": "review",
+      "args": [
+        "--pos",
+        "--field",
+        "--status",
+        "--introduced-in",
+        "--limit"
+      ],
+      "output_keys": [
+        "suggestions",
+        "mode_used"
+      ],
+      "writes": false
+    },
+    {
+      "name": "apply-review",
+      "args": [
+        "file",
+        "--dry-run"
+      ],
+      "output_keys": [
+        "applied",
+        "skipped",
+        "dry_run"
+      ],
+      "writes": true
+    },
+    {
+      "name": "grammar",
+      "args": [
+        "--version"
+      ],
+      "output_keys": [
+        "language_id",
+        "grammar"
+      ],
+      "writes": false
+    },
+    {
+      "name": "site",
+      "args": [
+        "--out",
+        "--all-languages"
+      ],
+      "output_keys": [
+        "out",
+        "files"
       ],
       "writes": false
     }

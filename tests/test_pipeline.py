@@ -152,5 +152,147 @@ class TestTranslator(unittest.TestCase):
             self.translator.translate([])
 
 
+class TestGapPolicies(unittest.TestCase):
+    """存在しない概念の方針（docs/design.md 3.10、FR-12、UC-19）。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "dictionary"
+        self.store = LanguageStore.create(self.root, "default")
+        self.service = LexiconService(self.store)
+
+    def _source_language(self, terms: dict[str, str]) -> LexiconService:
+        """借用元言語を作る。`terms` は見出し語 -> 語形。"""
+        service = LexiconService(LanguageStore.create(self.root, "coastal"))
+        for term, form in terms.items():
+            service.register(term, [], form)
+        return service
+
+    def test_borrow_registers_the_adapted_loanword(self) -> None:
+        self._source_language({"海": "mazgo"})
+        self.service.design["phoneme_constraints"] = {"required": [], "forbidden": ["z"]}
+        self.service.set_gap("海", "borrow", source_language="coastal", gloss=["sea"], field="nature")
+
+        result = Translator(self.service).translate(["海を見た"], introduced_in="ep02", record=False)
+        gap = result["gaps"][0]
+        self.assertEqual((gap["term"], gap["strategy"], gap["source_language"]), ("海", "borrow", "coastal"))
+
+        entries = LexiconService(self.store).entries
+        loan = entries["海（coastal）"]
+        self.assertEqual((loan.status, loan.origin, loan.field), ("provisional", "loan", "nature"))
+        self.assertEqual(loan.etymology["loan_from"], "coastal")
+        self.assertEqual(loan.etymology["steps"][0]["op"], "loan")
+        self.assertEqual(loan.etymology["steps"][0]["detail"], "coastal:mazgo")
+        self.assertNotIn("z", loan.conlang or "")  # 禁則音は自言語の最近音に置き換わる
+        self.assertEqual(gap["rendered"], loan.conlang)
+        self.assertTrue(result["sentences"][0]["translation"].startswith(loan.conlang or ""))
+        # 「外来語でのみ存在する」ので absent エントリは残る
+        self.assertEqual(entries["海"].status, "absent")
+
+    def test_borrow_reuses_the_loanword_on_the_next_translation(self) -> None:
+        self._source_language({"海": "mazgo"})
+        self.service.set_gap("海", "borrow", source_language="coastal")
+        first = Translator(self.service).translate(["海を見た"], record=False)
+
+        second = Translator(LexiconService(self.store)).translate(["海を見た"], record=False)
+        self.assertEqual(second["sentences"][0]["translation"], first["sentences"][0]["translation"])
+        self.assertEqual(second["added_terms"], [])
+        self.assertEqual(second["mode_used"], "dictionary")
+
+    def test_borrow_without_a_source_word_falls_back_to_the_marker(self) -> None:
+        self._source_language({})  # 借用元の言語はあるが「海」が無い
+        self.service.set_gap("海", "borrow", source_language="coastal")
+
+        result = Translator(self.service).translate(["海を見た"], record=False)
+        gap = result["gaps"][0]
+        self.assertEqual(gap["rendered"], "—")
+        self.assertIn("coastal", gap["reason"])
+        self.assertIn("—", result["sentences"][0]["translation"])
+
+        entries = LexiconService(self.store).entries
+        self.assertNotIn("海（coastal）", entries)  # 借用元でも自言語でも語を作らない
+        self.assertEqual([term for term, entry in entries.items() if entry.origin == "loan"], [])
+        self.assertEqual(entries["海"].status, "absent")
+
+    def test_borrow_from_an_unknown_language_is_not_an_error(self) -> None:
+        self.service.set_gap("海", "borrow", source_language="nowhere")
+        result = Translator(self.service).translate(["海を見た"], record=False)
+        self.assertEqual(result["gaps"][0]["rendered"], "—")
+        self.assertIn("nowhere", result["gaps"][0]["reason"])
+        self.assertNotIn("海（nowhere）", LexiconService(self.store).entries)
+
+    def test_borrow_dry_run_returns_a_candidate_without_writing(self) -> None:
+        self._source_language({"海": "mazgo"})
+        self.service.set_gap("海", "borrow", source_language="coastal")
+
+        result = Translator(LexiconService(self.store, persist=False)).translate(["海を見た"], dry_run=True)
+        candidate = next(c for c in result["candidates"] if c["term"] == "海（coastal）")
+        self.assertEqual((candidate["origin"], candidate["status"]), ("loan", "provisional"))
+        self.assertEqual(result["sentences"][0]["gaps"][0]["rendered"], candidate["conlang"])
+        self.assertNotIn("海（coastal）", LexiconService(self.store).entries)
+
+    def test_uc19_absent_field_word_is_not_completed(self) -> None:
+        self.service.design["absent_fields"] = {"nature": {"strategy": "untranslatable", "note": "内陸の民"}}
+
+        result = Translator(self.service).translate(["昨日森で狼を見た"], record=False)
+        self.assertEqual(result["sentences"][0]["translation"], "nava — vorak mir na")
+        self.assertEqual(result["gaps"], [{"term": "森", "strategy": "untranslatable", "rendered": "—",
+                                           "scope": "field", "field": "nature", "note": "内陸の民"}])
+        entries = LexiconService(self.store).entries
+        self.assertNotIn("森", entries)  # 欠落は補完の対象にならない
+        self.assertEqual({"昨日", "狼", "見る"}, set(entries))
+
+    def test_uc19_cleared_absent_field_is_completed_again(self) -> None:
+        self.service.design["absent_fields"] = {"nature": {"strategy": "untranslatable"}}
+        Translator(self.service).translate(["森を見た"], record=False)
+        self.assertNotIn("森", self.service.entries)
+
+        self.service.design["absent_fields"] = {}
+        result = Translator(self.service).translate(["森を見た"], record=False)
+        added = {item["term"]: item for item in result["added_terms"]}
+        self.assertEqual(result["sentences"][0]["translation"], "sylva mir na")
+        self.assertEqual(added["森"]["field"], "nature")  # 語族優先の生成が効いている
+        self.assertEqual(added["森"]["root"], "sylva")
+
+    def test_absent_field_can_borrow_too(self) -> None:
+        self._source_language({"森": "silwa"})
+        self.service.design["absent_fields"] = {"nature": {"strategy": "borrow", "source_language": "coastal"}}
+
+        result = Translator(self.service).translate(["森を見た"], record=False)
+        loan = LexiconService(self.store).entries["森（coastal）"]
+        self.assertEqual(loan.origin, "loan")
+        self.assertEqual(result["gaps"][0]["scope"], "field")
+        self.assertTrue(result["sentences"][0]["translation"].startswith(loan.conlang or ""))
+
+    def test_phonetic_reads_syllables_pauses_and_passthrough(self) -> None:
+        self.service.register("123", passthrough=True)
+        self.service.register("狼", ["wolf"])
+        self.service.set_gap("海", "untranslatable")
+
+        sentence = Translator(self.service).translate(["123の海と狼"], record=False)["sentences"][0]
+        self.assertEqual(sentence["translation"], "123 — vorak")
+        self.assertEqual(sentence["phonetic"], "123 | … | vo.rak")
+
+    def test_forbidden_request_writes_nothing(self) -> None:
+        self.service.set_gap("神", "forbid")
+        with self.assertRaises(GapForbiddenError):
+            Translator(self.service).translate(["神を見た"], introduced_in="ep01")
+        # docs/design.md 7: 禁止概念を含む要求は登録も履歴保存も行わない
+        self.assertEqual(set(LexiconService(self.store).entries), {"神"})
+        self.assertEqual(list(self.store.iter_translations()), [])
+
+    def test_same_input_and_dictionary_translate_identically(self) -> None:
+        self._source_language({"海": "mazgo"})
+        self.service.set_gap("海", "borrow", source_language="coastal")
+        Translator(self.service).translate(["昨日森で海を見た"], introduced_in="ep01", record=False)
+
+        first = Translator(LexiconService(self.store)).translate(["昨日森で海を見た"], record=False)
+        second = Translator(LexiconService(self.store)).translate(["昨日森で海を見た"], record=False)
+        self.assertEqual(first, second)
+        self.assertEqual(first["added_terms"], [])
+        self.assertEqual(first["mode_used"], "dictionary")
+
+
 if __name__ == "__main__":
     unittest.main()

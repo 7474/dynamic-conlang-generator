@@ -113,6 +113,38 @@ class TestSpeech(unittest.TestCase):
         self.assertEqual(engine, "openai")
         self.assertEqual(audio, expected)
 
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
+    def test_voice_and_guide_reach_the_tts_request(self) -> None:
+        """FR-05: 声は要求単位で指定でき、外部 TTS への入力は発音ガイド。"""
+        expected = synthesize_tone_wav("remote")
+        with patch("src.autolang.speech.request.urlopen") as urlopen:
+            urlopen.return_value = _fake_response(expected)
+            audio, engine = synthesize_with_fallback(
+                "vorak", "auto", OpenAICompatibleTTSConfig(), voice="sage", guide="vo.ɾak"
+            )
+        self.assertEqual((engine, audio), ("openai", expected))
+        payload = json.loads(urlopen.call_args[0][0].data.decode("utf-8"))
+        self.assertEqual(payload["voice"], "sage")
+        self.assertEqual(payload["input"], "vo.ɾak")
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
+    def test_guide_defaults_to_the_pronunciation_guide(self) -> None:
+        """ガイド未指定でも綴りではなく発音ガイドを送る（FR-05）。"""
+        with patch("src.autolang.speech.request.urlopen") as urlopen:
+            urlopen.return_value = _fake_response(synthesize_tone_wav("remote"))
+            synthesize_with_fallback("nava vorak", "auto", OpenAICompatibleTTSConfig())
+        payload = json.loads(urlopen.call_args[0][0].data.decode("utf-8"))
+        self.assertEqual(payload["input"], pronunciation_guide("nava vorak"))
+        self.assertEqual(payload["voice"], "alloy")
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
+    def test_voice_falls_back_to_the_configured_one(self) -> None:
+        with patch("src.autolang.speech.request.urlopen") as urlopen:
+            urlopen.return_value = _fake_response(synthesize_tone_wav("remote"))
+            synthesize_openai_compatible("vorak", OpenAICompatibleTTSConfig(voice="verse"))
+        payload = json.loads(urlopen.call_args[0][0].data.decode("utf-8"))
+        self.assertEqual(payload["voice"], "verse")
+
     def test_local_engine_when_no_remote_config(self) -> None:
         for engine in ["local", "auto", "worker", "openai"]:
             with self.subTest(engine=engine):

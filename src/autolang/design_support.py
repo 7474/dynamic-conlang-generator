@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib import request
 
+from .jsonutil import extract_json
 from .worker import WorkerModelRequest
 
 
@@ -127,6 +128,6 @@ class ConlangDesignSupport:
             with request.urlopen(req, timeout=45) as resp:
                 response = json.loads(resp.read().decode("utf-8"))
             text = response["choices"][0]["message"]["content"]
-            return json.loads(text)
+            return extract_json(text)
         except Exception:
             return None

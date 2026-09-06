@@ -1,24 +1,58 @@
 openapi: 3.0.3
 info:
   title: DCG Web API
-  version: 0.2.0
+  version: 0.3.0
+  description: |
+    Dynamic Conlang Generator の Web API。
+    AI worker が利用できない場合は必ずルールベースへフォールバックし、
+    `mode_used` / `X-DCG-Engine` で実際に使われた経路を通知する。
 servers:
   - url: http://localhost:8080
 paths:
+  /:
+    get:
+      summary: Dictionary and translation UI
+      responses:
+        '200':
+          description: HTML UI
+          content:
+            text/html:
+              schema:
+                type: string
   /health:
     get:
       summary: Health check
       responses:
         '200':
           description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
   /api/v1/dictionary:
     get:
       summary: List dictionary entries
       responses:
         '200':
           description: dictionary entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DictionaryEntry'
     post:
       summary: Register dictionary term
+      description: 登録済みの見出し語は再登録時も同じ架空語を返す。
       requestBody:
         required: true
         content:
@@ -29,13 +63,22 @@ paths:
               properties:
                 jp:
                   type: string
+                  minLength: 1
                 gloss:
                   type: array
+                  minItems: 1
                   items:
                     type: string
+                    minLength: 1
       responses:
         '201':
           description: created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DictionaryEntry'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/translate:
     post:
       summary: Translate semantics
@@ -48,10 +91,22 @@ paths:
               required: [semantics]
               properties:
                 semantics:
-                  type: object
+                  $ref: '#/components/schemas/Semantics'
       responses:
         '200':
           description: translated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [translation, phonetic]
+                properties:
+                  translation:
+                    type: string
+                  phonetic:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/derive:
     post:
       summary: Derive conlang word from base and category
@@ -71,9 +126,22 @@ paths:
       responses:
         '200':
           description: derived
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [value]
+                properties:
+                  value:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/translate/text:
     post:
       summary: Translate Japanese text with vocabulary completion
+      description: |
+        未登録語彙は辞書へ自動登録され `added_terms` に列挙される。
+        AI worker が失敗した場合はルールベースで継続し `mode_used` が `rule` になる。
       requestBody:
         required: true
         content:
@@ -84,22 +152,26 @@ paths:
               properties:
                 text:
                   type: string
+                  minLength: 1
                 mode:
                   type: string
                   enum: [auto, ai, rule, worker]
+                  default: auto
                 worker:
-                  type: object
-                  properties:
-                    provider:
-                      type: string
-                    model:
-                      type: string
+                  $ref: '#/components/schemas/Worker'
       responses:
         '200':
           description: translated text response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextTranslation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/speech:
     post:
       summary: Synthesize spoken audio from conlang text
+      description: 外部TTSが失敗した場合はローカル合成wavを返す。
       requestBody:
         required: true
         content:
@@ -110,21 +182,29 @@ paths:
               properties:
                 text:
                   type: string
+                  minLength: 1
                 engine:
                   type: string
                   enum: [auto, openai, local, worker]
+                  default: local
                 worker:
-                  type: object
-                  properties:
-                    provider:
-                      type: string
-                    tts_model:
-                      type: string
-                    tts_voice:
-                      type: string
+                  $ref: '#/components/schemas/Worker'
       responses:
         '200':
           description: wav audio bytes
+          headers:
+            X-DCG-Engine:
+              description: 実際に音声を生成したエンジン
+              schema:
+                type: string
+                enum: [openai, local]
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/design/initial:
     post:
       summary: Propose initial language design
@@ -139,10 +219,16 @@ paths:
                 settings:
                   type: object
                 worker:
-                  type: object
+                  $ref: '#/components/schemas/Worker'
       responses:
         '200':
           description: design response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DesignResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/design/revise:
     post:
       summary: Revise language design
@@ -159,10 +245,16 @@ paths:
                 revision_request:
                   type: object
                 worker:
-                  type: object
+                  $ref: '#/components/schemas/Worker'
       responses:
         '200':
           description: design response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DesignResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/design/review-lexicon:
     post:
       summary: Review lexicon changes
@@ -181,10 +273,16 @@ paths:
                 review_request:
                   type: object
                 worker:
-                  type: object
+                  $ref: '#/components/schemas/Worker'
       responses:
         '200':
           description: review response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
   /api/v1/dictionary/export:
     get:
       summary: Export dictionary table
@@ -194,6 +292,139 @@ paths:
           schema:
             type: string
             enum: [csv, tsv]
+            default: csv
       responses:
         '200':
           description: delimited export
+          content:
+            text/csv:
+              schema:
+                type: string
+            text/tab-separated-values:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+components:
+  responses:
+    BadRequest:
+      description: invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    DictionaryEntry:
+      type: object
+      required: [term, conlang]
+      properties:
+        term:
+          type: string
+        conlang:
+          type: string
+    Worker:
+      type: object
+      description: |
+        AI/TTS 接続設定。`api_base` と `api_key_env` は運用者が環境変数
+        (`DCG_API_BASE` / `DCG_API_KEY_ENV` / `DCG_ALLOWED_API_BASES` /
+        `DCG_ALLOWED_API_KEY_ENVS`) で許可した値のみ採用され、
+        それ以外は既定値へ戻される。
+      properties:
+        provider:
+          type: string
+          default: openai_compatible
+        model:
+          type: string
+          default: gpt-4o-mini
+        tts_model:
+          type: string
+          default: gpt-4o-mini-tts
+        tts_voice:
+          type: string
+          default: alloy
+        api_base:
+          type: string
+        api_key_env:
+          type: string
+    Semantics:
+      type: object
+      description: 意味スロット。未知のキーは無視される。
+      properties:
+        time:
+          type: string
+        location:
+          type: string
+        object:
+          type: string
+        verb:
+          type: string
+        past:
+          type: boolean
+    TextTranslation:
+      type: object
+      required:
+        - source_text
+        - translation
+        - phonetic
+        - semantics
+        - added_terms
+        - ordered_terms
+        - mode_used
+        - worker_provider
+        - worker_model
+      properties:
+        source_text:
+          type: string
+        translation:
+          type: string
+        phonetic:
+          type: string
+        semantics:
+          $ref: '#/components/schemas/Semantics'
+        added_terms:
+          type: array
+          items:
+            $ref: '#/components/schemas/DictionaryEntry'
+        ordered_terms:
+          type: array
+          items:
+            type: string
+        mode_used:
+          type: string
+          enum: [ai, rule]
+        worker_provider:
+          type: string
+        worker_model:
+          type: string
+    DesignResponse:
+      type: object
+      required: [mode_used, worker_provider, worker_model, design]
+      properties:
+        mode_used:
+          type: string
+          enum: [ai, fallback]
+        worker_provider:
+          type: string
+        worker_model:
+          type: string
+        design:
+          type: object
+    ReviewResponse:
+      type: object
+      required: [mode_used, worker_provider, worker_model, review]
+      properties:
+        mode_used:
+          type: string
+          enum: [ai, fallback]
+        worker_provider:
+          type: string
+        worker_model:
+          type: string
+        review:
+          type: object

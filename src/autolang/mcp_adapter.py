@@ -13,7 +13,7 @@ from .design_support import ConlangDesignSupport
 from .dcg import DictionaryStore, DynamicConlangGenerator
 from .export import export_dictionary
 from .pipeline import DcgTextPipeline, RuleBasedTextResolver
-from .speech import synthesize_openai_compatible, synthesize_tone_wav, to_phonetic
+from .speech import synthesize_with_fallback, to_phonetic
 from .worker import WorkerModelRequest
 
 
@@ -40,20 +40,21 @@ class DcgMcpAdapter:
             return {"value": translated, "phonetic": to_phonetic(translated)}
 
         if name == "dcg.translate_text":
-            mode = str(arguments.get("mode", "rule"))
+            mode = str(arguments.get("mode", "auto"))
             worker = WorkerModelRequest.from_dict(arguments.get("worker"))
             resolver = RuleBasedTextResolver()
             mode_used = "rule"
             if mode in {"ai", "auto", "worker"} and worker.provider == "openai_compatible":
                 resolver = OpenAICompatibleTextResolver(worker.as_text_config())
                 mode_used = "ai"
+            text = str(arguments["text"])
             pipeline = DcgTextPipeline(self.generator, resolver)
             try:
-                result = pipeline.translate_text(arguments["text"])
+                result = pipeline.translate_text(text)
             except Exception:
                 pipeline = DcgTextPipeline(self.generator, RuleBasedTextResolver())
                 mode_used = "rule"
-                result = pipeline.translate_text(arguments["text"])
+                result = pipeline.translate_text(text)
             result["phonetic"] = to_phonetic(result["translation"])
             result["mode_used"] = mode_used
             result["worker_provider"] = worker.provider
@@ -64,16 +65,7 @@ class DcgMcpAdapter:
             text = str(arguments["text"])
             engine = str(arguments.get("engine", "local"))
             worker = WorkerModelRequest.from_dict(arguments.get("worker"))
-            if engine in {"openai", "auto", "worker"} and worker.provider == "openai_compatible":
-                try:
-                    wav = synthesize_openai_compatible(text, worker.as_tts_config())
-                    used = "openai"
-                except Exception:
-                    wav = synthesize_tone_wav(text)
-                    used = "local"
-            else:
-                wav = synthesize_tone_wav(text)
-                used = "local"
+            wav, used = synthesize_with_fallback(text, engine, worker.tts_config_or_none())
             return {
                 "engine_used": used,
                 "worker_provider": worker.provider,

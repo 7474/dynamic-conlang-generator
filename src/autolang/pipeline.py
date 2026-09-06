@@ -19,45 +19,121 @@ class TextResolver(Protocol):
         ...
 
 
-class RuleBasedTextResolver:
-    """Low-cost fallback resolver for Japanese narrative text."""
+_KANJI = r"々〇㐀-䶿一-鿿豈-﫿"
+_KATAKANA = r"ァ-ヺーヿㇰ-ㇿｦ-ﾟ"
+_HIRAGANA = r"ぁ-ゖゝゞ"
+_LATIN = r"A-Za-z0-9"
 
-    _patterns: list[tuple[str, str, list[str]]] = [
-        ("昨日", "昨日", ["yesterday"]),
-        ("森", "森", ["forest"]),
-        ("狼", "狼", ["wolf"]),
-        ("竜騎士", "竜騎士", ["dragon", "knight"]),
-        ("見る", "見る", ["see"]),
-        ("見た", "見る", ["see"]),
-        ("見", "見る", ["see"]),
-    ]
+_CONTENT_RUN = re.compile(f"[{_KANJI}]+|[{_KATAKANA}]+|[{_LATIN}]+")
+_HIRAGANA_RUN = re.compile(f"[{_HIRAGANA}]+")
+
+# Case-marking particles used to split all-hiragana input. Kept deliberately
+# small: without a morphological analyser, splitting on more ambiguous kana
+# (か, な, の ...) cuts real words apart.
+_CASE_PARTICLES = "はがをにへと"
+
+
+class RuleBasedTextResolver:
+    """Low-cost fallback resolver for Japanese narrative text.
+
+    Content units are kanji / katakana / latin runs. Runs are split against a
+    small seed vocabulary so that known words keep their curated gloss, and any
+    remaining chunk becomes a term whose word is synthesized deterministically
+    by the generator. Nothing is silently dropped: every content chunk of the
+    input produces exactly one token in the translation.
+
+    All-hiragana input has no content run, so hiragana chunks are used instead
+    (case particles removed). ``strict=True`` restores the earlier behaviour of
+    refusing any input that is not fully covered by the seed vocabulary.
+    """
+
+    #: surface form -> (canonical dictionary key, English gloss parts)
+    _seed_vocabulary: dict[str, tuple[str, list[str]]] = {
+        "昨日": ("昨日", ["yesterday"]),
+        "竜騎士": ("竜騎士", ["dragon", "knight"]),
+        "森": ("森", ["forest"]),
+        "狼": ("狼", ["wolf"]),
+        "見": ("見る", ["see"]),
+    }
+
+    #: canonical dictionary key -> (semantic slot, slot value)
+    _seed_semantics: dict[str, tuple[str, str]] = {
+        "昨日": ("time", "yesterday"),
+        "森": ("location", "forest"),
+        "狼": ("object", "wolf"),
+        "見る": ("verb", "see"),
+    }
+
+    def __init__(self, strict: bool = False) -> None:
+        self.strict = strict
+        self._surfaces = sorted(self._seed_vocabulary, key=len, reverse=True)
 
     def resolve(self, text: str) -> ResolvedText:
-        remaining = re.sub("|".join(re.escape(pattern[0]) for pattern in self._patterns), "", text)
-        if not text.strip() or not re.fullmatch(r"[\s、。！？!?.,がはをにでとのへも]*", remaining):
-            raise ValueError("Unsupported input for rule-based translation; use an AI worker")
-        semantics: Dict[str, Any] = {"past": text.endswith("た")}
-        if "昨日" in text:
-            semantics["time"] = "yesterday"
-        if "森" in text:
-            semantics["location"] = "forest"
-        if "狼" in text:
-            semantics["object"] = "wolf"
-        if "見" in text:
-            semantics["verb"] = "see"
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Unsupported input for rule-based translation; text is empty")
 
+        chunks = self._segment(text)
+        if not chunks:
+            raise ValueError("Unsupported input for rule-based translation; no content term found")
+
+        if self.strict and any(gloss is None for _, gloss in chunks):
+            raise ValueError("Unsupported input for rule-based translation; use an AI worker")
+
+        semantics: Dict[str, Any] = {"past": self._is_past(text)}
         required_terms: list[dict[str, Any]] = []
         ordered_terms: list[str] = []
-        seen = set()
-        for needle, jp, gloss in self._patterns:
-            if needle in text and jp not in seen:
+        seen: set[str] = set()
+        for jp, gloss in chunks:
+            ordered_terms.append(jp)
+            if jp not in seen:
                 seen.add(jp)
                 required_terms.append({"jp": jp, "gloss": gloss})
-                ordered_terms.append(jp)
+            slot = self._seed_semantics.get(jp)
+            if slot is not None:
+                semantics.setdefault(slot[0], slot[1])
 
-        if not required_terms:
-            raise ValueError("Unsupported input for rule-based translation; use an AI worker")
-        return ResolvedText(semantics=semantics, required_terms=required_terms, ordered_terms=ordered_terms)
+        return ResolvedText(
+            semantics=semantics,
+            required_terms=required_terms,
+            ordered_terms=ordered_terms,
+        )
+
+    def _segment(self, text: str) -> list[tuple[str, list[str] | None]]:
+        chunks: list[tuple[str, list[str] | None]] = []
+        for run in _CONTENT_RUN.findall(text):
+            chunks.extend(self._split_run(run))
+        if chunks:
+            return chunks
+
+        for run in _HIRAGANA_RUN.findall(text):
+            for piece in re.split(f"[{_CASE_PARTICLES}]", run):
+                if len(piece) >= 2:
+                    chunks.extend(self._split_run(piece))
+        return chunks
+
+    def _split_run(self, run: str) -> list[tuple[str, list[str] | None]]:
+        chunks: list[tuple[str, list[str] | None]] = []
+        buffer = ""
+        index = 0
+        while index < len(run):
+            matched = next((s for s in self._surfaces if run.startswith(s, index)), None)
+            if matched is None:
+                buffer += run[index]
+                index += 1
+                continue
+            if buffer:
+                chunks.append((buffer, None))
+                buffer = ""
+            jp, gloss = self._seed_vocabulary[matched]
+            chunks.append((jp, list(gloss)))
+            index += len(matched)
+        if buffer:
+            chunks.append((buffer, None))
+        return chunks
+
+    @staticmethod
+    def _is_past(text: str) -> bool:
+        return text.rstrip("。、．，.,!?！？ \t\r\n").endswith(("た", "だ"))
 
 
 class DcgTextPipeline:
@@ -68,20 +144,40 @@ class DcgTextPipeline:
     def translate_text(self, text: str) -> dict[str, Any]:
         resolved = self.resolver.resolve(text)
 
+        known = set(self.generator.dictionary)
         added_terms: list[dict[str, str]] = []
-        for entry in resolved.required_terms:
-            jp = str(entry["jp"])
-            gloss = [str(x) for x in entry["gloss"]]
-            existed = jp in self.generator.dictionary
-            conlang = self.generator.register_term(jp, gloss)
+
+        def ensure(jp: str, gloss: list[str] | None) -> None:
+            if not jp:
+                return
+            existed = jp in known
+            if gloss:
+                conlang = self.generator.register_term(jp, gloss)
+            else:
+                conlang = self.generator.register_generated_term(jp)
+            known.add(jp)
             if not existed:
                 added_terms.append({"term": jp, "conlang": conlang})
 
-        translated_tokens: list[str] = []
+        for entry in resolved.required_terms:
+            jp = str(entry.get("jp", "")).strip()
+            raw_gloss = entry.get("gloss")
+            gloss = (
+                [str(part) for part in raw_gloss if str(part).strip()]
+                if isinstance(raw_gloss, list)
+                else None
+            )
+            ensure(jp, gloss or None)
+
+        # A resolver may order a term it forgot to require; register it too so
+        # the translation never silently drops a token.
         for jp in resolved.ordered_terms:
-            token = self.generator.dictionary.get(jp)
-            if token:
-                translated_tokens.append(token)
+            ensure(str(jp).strip(), None)
+
+        dictionary = self.generator.dictionary
+        translated_tokens = [
+            dictionary[jp] for jp in resolved.ordered_terms if jp in dictionary
+        ]
 
         if not translated_tokens:
             fallback = self.generator.translate_semantics(resolved.semantics)

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from dataclasses import dataclass
-from typing import Any
 from urllib import request
 
+from .jsonutil import extract_json
 from .pipeline import ResolvedText, TextResolver
 
 
@@ -54,7 +53,7 @@ class OpenAICompatibleTextResolver(TextResolver):
             content = json.loads(resp.read().decode("utf-8"))
 
         message = content["choices"][0]["message"]["content"]
-        data = _extract_json(message)
+        data = extract_json(message)
 
         semantics = data.get("semantics", {})
         required_terms = data.get("required_terms", [])
@@ -67,6 +66,12 @@ class OpenAICompatibleTextResolver(TextResolver):
         if not isinstance(ordered_terms, list):
             ordered_terms = []
 
+        required_terms = [
+            item
+            for item in required_terms
+            if isinstance(item, dict) and str(item.get("jp", "")).strip()
+        ]
+
         return ResolvedText(
             semantics=semantics,
             required_terms=required_terms,
@@ -74,9 +79,5 @@ class OpenAICompatibleTextResolver(TextResolver):
         )
 
 
-def _extract_json(text: str) -> dict[str, Any]:
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```[a-zA-Z]*\n", "", stripped)
-        stripped = re.sub(r"\n```$", "", stripped)
-    return json.loads(stripped)
+# Backwards-compatible alias for callers that imported the private helper.
+_extract_json = extract_json

@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import fcntl
+import hashlib
 import json
 import re
 import tempfile
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Protocol
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,25 @@ class RuleSet:
             "child": "el",
         }
     )
+    synthetic_onsets: List[str] = field(
+        default_factory=lambda: ["v", "k", "m", "s", "t", "r", "n", "l", "d", "z", "g", "b"]
+    )
+    synthetic_nuclei: List[str] = field(
+        default_factory=lambda: ["a", "e", "i", "o", "u", "y"]
+    )
+    synthetic_codas: List[str] = field(
+        default_factory=lambda: ["", "", "n", "r", "k", "s", "l"]
+    )
+
+
+class DictionaryStoreProtocol(Protocol):
+    """Storage contract so the JSON store can be swapped for an external DB."""
+
+    def load(self) -> Dict[str, str]:
+        ...
+
+    def save(self, mapping: Dict[str, str]) -> Dict[str, str]:
+        ...
 
 
 class DictionaryStore:
@@ -71,7 +91,7 @@ class DictionaryStore:
 
 
 class DynamicConlangGenerator:
-    def __init__(self, store: DictionaryStore, rules: RuleSet | None = None) -> None:
+    def __init__(self, store: DictionaryStoreProtocol, rules: RuleSet | None = None) -> None:
         self.store = store
         self.rules = rules or RuleSet()
         self.seed_lexicon: Dict[str, str] = {
@@ -127,6 +147,51 @@ class DynamicConlangGenerator:
         if normalized in self.seed_lexicon:
             return self.seed_lexicon[normalized]
         return self._apply_phonology(normalized)
+
+    def generate_word_from_term(self, term: str) -> str:
+        """Synthesize a stem for a term that has no English gloss.
+
+        The result only depends on the term itself (SHA-256 based), so the same
+        input always produces the same word across processes and runs (NFR-02).
+        """
+        if not isinstance(term, str) or not term.strip():
+            raise ValueError("term must be a non-empty string")
+
+        digest = hashlib.sha256(("dcg:" + term).encode("utf-8")).digest()
+        onsets = self.rules.synthetic_onsets
+        nuclei = self.rules.synthetic_nuclei
+        codas = self.rules.synthetic_codas
+
+        syllables = 2 + (digest[0] % 2)
+        parts: List[str] = []
+        for index in range(syllables):
+            base = 1 + index * 3
+            onset = onsets[digest[base] % len(onsets)]
+            nucleus = nuclei[digest[base + 1] % len(nuclei)]
+            coda = codas[digest[base + 2] % len(codas)] if index == syllables - 1 else ""
+            parts.append(onset + nucleus + coda)
+        return self._apply_phonology("".join(parts))
+
+    def register_generated_term(self, japanese_term: str) -> str:
+        """Register a term with an auto-synthesized word, keeping words unique."""
+        if not isinstance(japanese_term, str) or not japanese_term.strip():
+            raise ValueError("jp must be a non-empty string")
+
+        dictionary = self.dictionary
+        if japanese_term in dictionary:
+            return dictionary[japanese_term]
+
+        taken = {value.lower() for value in dictionary.values()}
+        candidate = self.generate_word_from_term(japanese_term)
+        for attempt in range(1, 65):
+            if candidate.lower() not in taken:
+                break
+            candidate = self.generate_word_from_term(f"{japanese_term}#{attempt}")
+        else:
+            candidate = f"{candidate}{len(taken)}"
+
+        saved = self.store.save({japanese_term: candidate})
+        return saved[japanese_term]
 
     def register_term(self, japanese_term: str, gloss_parts: Iterable[str]) -> str:
         if not isinstance(japanese_term, str) or not japanese_term.strip():

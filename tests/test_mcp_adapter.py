@@ -151,13 +151,32 @@ class TestMcpAdapter(unittest.TestCase):
                     self.adapter.call_tool("dcg.translate_text", {"text": "狼", "worker": worker})
         self.assertEqual(self.adapter.call_tool("dcg.list_dictionary", {}), {"entries": []})
 
-    def test_unknown_text_returns_stdio_error(self) -> None:
+    def test_unknown_text_is_completed_over_stdio(self) -> None:
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "dcg.translate_text", "arguments": {"text": "猫が走る", "mode": "worker"},
         }}
         out = io.StringIO()
         serve_stdio(self.adapter, io.StringIO(json.dumps(request) + "\n"), out)
+        response = json.loads(out.getvalue())
+        payload = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(payload["mode_used"], "rule")
+        self.assertEqual(payload["ordered_terms"], ["猫", "走"])
+        self.assertEqual({x["term"] for x in payload["added_terms"]}, {"猫", "走"})
+
+    def test_empty_text_returns_stdio_error(self) -> None:
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "dcg.translate_text", "arguments": {"text": "。"},
+        }}
+        out = io.StringIO()
+        serve_stdio(self.adapter, io.StringIO(json.dumps(request) + "\n"), out)
         self.assertIn("Unsupported input", json.loads(out.getvalue())["error"]["message"])
+
+    def test_translate_text_defaults_to_auto_mode(self) -> None:
+        """Web and MCP must agree on the default mode (spec contract)."""
+        result = self.adapter.call_tool("dcg.translate_text", {"text": "昨日森で狼を見た"})
+        self.assertEqual(result["mode_used"], "rule")
+        self.assertEqual(result["translation"], "nava sylva vorak mir na")
+        self.assertEqual(result["worker_model"], "rule-based-fallback")
 
 
 if __name__ == "__main__":

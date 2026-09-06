@@ -95,6 +95,32 @@ class TestDynamicConlangGenerator(unittest.TestCase):
         self.assertEqual(self.dcg.dictionary, {"狼": "vorak"})
         self.assertEqual(list(self.dict_path.parent.glob("*.tmp")), [])
 
+    def test_generated_terms_are_deterministic_and_unique(self) -> None:
+        other = DynamicConlangGenerator(DictionaryStore(Path(self.tmp.name) / "other.json"))
+        for term in ["猫", "魔法陣", "ドラゴン"]:
+            with self.subTest(term=term):
+                word = self.dcg.register_generated_term(term)
+                self.assertEqual(word, other.generate_word_from_term(term))
+                self.assertRegex(word, r"^[a-z]+$")
+                self.assertGreaterEqual(len(word), 4)
+                self.assertEqual(self.dcg.register_generated_term(term), word)
+
+        words = list(self.dcg.dictionary.values())
+        self.assertEqual(len(words), len(set(words)))
+
+    def test_generated_term_avoids_colliding_with_existing_word(self) -> None:
+        taken = self.dcg.generate_word_from_term("猫")
+        self.store.save({"別語": taken})
+        self.assertNotEqual(self.dcg.register_generated_term("猫"), taken)
+        self.assertEqual(self.dcg.dictionary["別語"], taken)
+
+    def test_generated_term_rejects_empty_input(self) -> None:
+        for term in ["", "   ", None, 5]:
+            with self.subTest(term=term):
+                with self.assertRaises(ValueError):
+                    self.dcg.register_generated_term(term)
+        self.assertEqual(self.dcg.dictionary, {})
+
     def test_invalid_registration_does_not_persist(self) -> None:
         for jp, gloss in [
             (1, ["wolf"]), (None, ["wolf"]), ([], ["wolf"]), ("", ["wolf"]),

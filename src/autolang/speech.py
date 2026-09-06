@@ -25,6 +25,11 @@ def to_phonetic(text: str) -> str:
     return " | ".join(pieces)
 
 
+def is_wav(data: bytes) -> bool:
+    """Check the RIFF/WAVE container so callers never serve unplayable audio."""
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+
+
 def synthesize_tone_wav(text: str) -> bytes:
     sample_rate = 8000
     char_duration = 0.055
@@ -70,4 +75,23 @@ def synthesize_openai_compatible(text: str, cfg: OpenAICompatibleTTSConfig | Non
         method="POST",
     )
     with request.urlopen(req, timeout=60) as resp:
-        return resp.read()
+        audio = resp.read()
+
+    if not is_wav(audio):
+        raise RuntimeError("TTS response is not a playable wav payload")
+    return audio
+
+
+def synthesize_with_fallback(
+    text: str, engine: str, tts_config: OpenAICompatibleTTSConfig | None
+) -> tuple[bytes, str]:
+    """Synthesize wav audio, always degrading to the local engine on failure.
+
+    Returns the audio and the engine that actually produced it.
+    """
+    if engine in {"openai", "auto", "worker"} and tts_config is not None:
+        try:
+            return synthesize_openai_compatible(text, tts_config), "openai"
+        except Exception:
+            return synthesize_tone_wav(text), "local"
+    return synthesize_tone_wav(text), "local"

@@ -11,10 +11,13 @@
 ## Documents
 - `docs/concept.md`
 - `docs/key_concerns.md`
+- `docs/use_cases.md`
 - `docs/requirements.md`
 - `docs/design.md`
 - `docs/implementation_readiness.md`
 - `docs/implementation_prompt.md`
+- `docs/spec_review.md`（仕様レビューと見直し項目）
+- `docs/realization_options.md`（実現方式の比較: コアシステム / Skills＋CLI＋GitHub）
 - `specs/openapi.yaml`
 - `specs/mcp_tools.json`
 

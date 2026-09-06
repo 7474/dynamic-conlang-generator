@@ -1,6 +1,6 @@
 {
   "server": "autolang-dcg",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "tools": [
     {
       "name": "dcg.register_term",
@@ -114,44 +114,6 @@
           },
           "worker": {
             "type": "object"
-          }
-        }
-      }
-    },
-    {
-      "name": "dcg.delegate_development_task",
-      "description": "Create delegation packet for development worker models (sonnet/luna).",
-      "inputSchema": {
-        "type": "object",
-        "required": [
-          "task_title",
-          "task_description"
-        ],
-        "properties": {
-          "task_title": {
-            "type": "string"
-          },
-          "task_description": {
-            "type": "string"
-          },
-          "acceptance_criteria": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "constraints": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "preferred_worker": {
-            "type": "string",
-            "enum": [
-              "sonnet",
-              "luna"
-            ]
           }
         }
       }

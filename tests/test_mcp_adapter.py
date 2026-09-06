@@ -48,20 +48,6 @@ class TestMcpAdapter(unittest.TestCase):
         raw = base64.b64decode(speech["audio_base64"])
         self.assertTrue(raw.startswith(b"RIFF"))
 
-    def test_delegate_development_task(self) -> None:
-        result = self.adapter.call_tool(
-            "dcg.delegate_development_task",
-            {
-                "task_title": "Improve conlang phonology rules",
-                "task_description": "Refine replacement table for better pronounceability.",
-                "acceptance_criteria": ["Rules updated", "Tests added"],
-                "constraints": ["Keep compatibility"],
-                "preferred_worker": "luna",
-            },
-        )
-        self.assertEqual(result["worker"], "luna")
-        self.assertIn("Improve conlang phonology rules", result["delegation_prompt"])
-
     def test_design_and_review_support(self) -> None:
         initial = self.adapter.call_tool(
             "dcg.design_initial_language",

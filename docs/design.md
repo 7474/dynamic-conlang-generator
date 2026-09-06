@@ -2,54 +2,48 @@
 
 ## モジュール構成
 - `src/autolang/dcg.py`
-  - `DictionaryStore`: JSON辞書の読込/保存
-  - `RuleSet`: 音韻置換・派生接辞定義
-  - `DynamicConlangGenerator`: 語生成、登録、派生、意味構造変換
-- `src/autolang/cli.py`
-  - CLIエントリポイント
+  - 辞書保存、語生成、派生語、意味構造翻訳
+- `src/autolang/pipeline.py`
+  - 日本語テキスト解決（語彙抽出・不足語彙補完・訳文生成）
+- `src/autolang/ai_client.py`
+  - OpenAI互換APIによる語彙/意味抽出
+- `src/autolang/speech.py`
+  - 音韻表現生成、音声wav生成（OpenAI互換TTS + ローカルフォールバック）
+- `src/autolang/web_service.py`
+  - Web API/UI
+- `src/autolang/mcp_adapter.py`
+  - MCPツールインターフェース
 
-## データモデル
+## 主要フロー
 
-### 辞書
-```json
-{
-  "狼": "vorak",
-  "竜騎士": "Vrax-kenor"
-}
-```
+### 1) 日本語文章翻訳（不足語彙補完あり）
+1. `translate_text` へ日本語文を入力
+2. Resolver が `required_terms`, `ordered_terms`, `semantics` を返す
+   - 優先: OpenAI互換API
+   - 失敗時: ルールベース
+3. `required_terms` を辞書登録（未登録のみ追加）
+4. `ordered_terms` に従って架空語列を生成
+5. 音韻表現を付与して返却
 
-### 意味構造入力
-```json
-{
-  "past": true,
-  "object": "wolf",
-  "location": "forest",
-  "verb": "see"
-}
-```
+### 2) 音声生成
+1. 訳文を受け取り wav 生成
+2. OpenAI互換TTSを優先
+3. 失敗時はローカル合成音へフォールバック
 
-## 処理仕様
+## API
+- `POST /api/v1/translate/text`
+  - 入力: `{ "text": "...", "mode": "auto|ai|rule" }`
+  - 出力: `{ translation, phonetic, added_terms, mode_used }`
+- `POST /api/v1/speech`
+  - 入力: `{ "text": "...", "engine": "auto|openai|local" }`
+  - 出力: `audio/wav`
 
-### 1) 語幹生成
-- シード語彙（wolf, dragon, knight など）を優先利用
-- 未知語は音韻変換規則で擬似語幹を生成
+## MCPツール
+- `dcg.translate_text`
+- `dcg.synthesize_speech`
+- 既存辞書関連ツール群
 
-### 2) 新語登録
-- 単語: 生成語をそのまま登録
-- 複合語: 構成語を `-` で連結し先頭語をタイトルケース化
-
-### 3) 派生語
-- `clan -> in`
-- `trait -> is`
-- `people -> or`
-- `child -> el`
-
-### 4) 意味構造変換
-- `location object verb [past]` の順で語を並べる
-- `past=true` の場合は文末に `na` を付与
-
-## テスト方針
-- 辞書永続化・再利用
-- 複合語生成
-- 派生語生成
-- 意味構造変換
+## FaaS最小コスト方針
+- ステートレスHTTP + JSON辞書（将来は外部KV/DB）
+- 低トラフィック時はscale-to-zero前提
+- AI/TTS呼び出しは必要時のみ

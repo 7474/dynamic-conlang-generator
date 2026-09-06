@@ -1,3 +1,4 @@
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,16 @@ class TestMcpAdapter(unittest.TestCase):
 
         exported = self.adapter.call_tool("dcg.export_dictionary", {"format": "csv"})
         self.assertIn("竜騎士", exported["content"])
+
+    def test_translate_text_and_speech(self) -> None:
+        translated = self.adapter.call_tool("dcg.translate_text", {"text": "昨日森で狼を見た", "mode": "rule"})
+        self.assertIn("translation", translated)
+        self.assertIn("phonetic", translated)
+
+        speech = self.adapter.call_tool("dcg.synthesize_speech", {"text": translated["translation"], "engine": "local"})
+        self.assertEqual(speech["mime_type"], "audio/wav")
+        raw = base64.b64decode(speech["audio_base64"])
+        self.assertTrue(raw.startswith(b"RIFF"))
 
 
 if __name__ == "__main__":

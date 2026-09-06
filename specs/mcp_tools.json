@@ -1,6 +1,6 @@
 {
   "server": "autolang-dcg",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "tools": [
     {
       "name": "dcg.register_term",
@@ -34,6 +34,30 @@
         "required": ["semantics"],
         "properties": {
           "semantics": { "type": "object" }
+        }
+      }
+    },
+    {
+      "name": "dcg.translate_text",
+      "description": "Translate Japanese text with automatic vocabulary completion",
+      "inputSchema": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": { "type": "string" },
+          "mode": { "type": "string", "enum": ["auto", "ai", "rule"] }
+        }
+      }
+    },
+    {
+      "name": "dcg.synthesize_speech",
+      "description": "Generate playable wav audio from conlang text",
+      "inputSchema": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": { "type": "string" },
+          "engine": { "type": "string", "enum": ["auto", "openai", "local"] }
         }
       }
     },

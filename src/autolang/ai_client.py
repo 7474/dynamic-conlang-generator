@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib import request
+
+from .pipeline import ResolvedText, TextResolver
+
+
+@dataclass
+class OpenAICompatibleConfig:
+    api_base: str = "https://api.openai.com/v1"
+    model: str = "gpt-4o-mini"
+    api_key_env: str = "OPENAI_API_KEY"
+
+
+class OpenAICompatibleTextResolver(TextResolver):
+    def __init__(self, config: OpenAICompatibleConfig | None = None) -> None:
+        self.config = config or OpenAICompatibleConfig()
+
+    def resolve(self, text: str) -> ResolvedText:
+        api_key = os.getenv(self.config.api_key_env)
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY is not set")
+
+        endpoint = self.config.api_base.rstrip("/") + "/chat/completions"
+        payload = {
+            "model": self.config.model,
+            "temperature": 0,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Extract required vocabulary and semantics from Japanese text for conlang translation. "
+                        "Return JSON only with keys: semantics(object), required_terms(array of {jp, gloss[]}), ordered_terms(array of jp)."
+                    ),
+                },
+                {"role": "user", "content": text},
+            ],
+        }
+        req = request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + api_key,
+            },
+            method="POST",
+        )
+        with request.urlopen(req, timeout=30) as resp:
+            content = json.loads(resp.read().decode("utf-8"))
+
+        message = content["choices"][0]["message"]["content"]
+        data = _extract_json(message)
+
+        semantics = data.get("semantics", {})
+        required_terms = data.get("required_terms", [])
+        ordered_terms = data.get("ordered_terms", [])
+
+        if not isinstance(semantics, dict):
+            semantics = {}
+        if not isinstance(required_terms, list):
+            required_terms = []
+        if not isinstance(ordered_terms, list):
+            ordered_terms = []
+
+        return ResolvedText(
+            semantics=semantics,
+            required_terms=required_terms,
+            ordered_terms=[str(x) for x in ordered_terms],
+        )
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[a-zA-Z]*\n", "", stripped)
+        stripped = re.sub(r"\n```$", "", stripped)
+    return json.loads(stripped)

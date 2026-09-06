@@ -4,7 +4,7 @@
 
 ## Repository Scope
 - Dynamic Conlang Generator (DCG) のコンセプト・要件・設計ドキュメント
-- Web サービス化に向けた実装土台（API/MCP/UI/Export）
+- Web サービス化実装（翻訳、辞書、MCP、音声）
 - 実装検証用テスト
 
 ## Documents

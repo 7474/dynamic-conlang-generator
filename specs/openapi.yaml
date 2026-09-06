@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: DCG Web API
-  version: 0.1.0
+  version: 0.2.0
 servers:
   - url: http://localhost:8080
 paths:
@@ -48,6 +48,44 @@ paths:
       responses:
         '200':
           description: translated
+  /api/v1/translate/text:
+    post:
+      summary: Translate Japanese text with vocabulary completion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                mode:
+                  type: string
+                  enum: [auto, ai, rule]
+      responses:
+        '200':
+          description: translated text response
+  /api/v1/speech:
+    post:
+      summary: Synthesize spoken audio from conlang text
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                engine:
+                  type: string
+                  enum: [auto, openai, local]
+      responses:
+        '200':
+          description: wav audio bytes
   /api/v1/dictionary/export:
     get:
       summary: Export dictionary table

@@ -8,8 +8,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .ai_client import OpenAICompatibleTextResolver
 from .dcg import DictionaryStore, DynamicConlangGenerator
 from .export import export_dictionary
+from .pipeline import DcgTextPipeline, RuleBasedTextResolver
+from .speech import synthesize_openai_compatible, synthesize_tone_wav, to_phonetic
 
 
 def render_dictionary_html(entries: list[dict[str, str]]) -> str:
@@ -23,9 +26,11 @@ def render_dictionary_html(entries: list[dict[str, str]]) -> str:
     <title>DCG Dictionary</title>
     <style>
       body {{ font-family: sans-serif; margin: 2rem; }}
-      table {{ border-collapse: collapse; width: 100%; }}
+      table {{ border-collapse: collapse; width: 100%; margin-top: 1rem; }}
       th, td {{ border: 1px solid #ddd; padding: 0.5rem; text-align: left; }}
       .actions {{ margin: 1rem 0; }}
+      textarea {{ width: 100%; min-height: 90px; }}
+      .result {{ margin-top: 1rem; padding: 0.8rem; border: 1px solid #ddd; }}
     </style>
   </head>
   <body>
@@ -35,10 +40,52 @@ def render_dictionary_html(entries: list[dict[str, str]]) -> str:
       |
       <a href='/api/v1/dictionary/export?format=tsv'>TSV Export</a>
     </div>
+
+    <h2>Translate Japanese Text</h2>
+    <textarea id='src' placeholder='日本語の文章やセリフを入力'></textarea>
+    <div class='actions'>
+      <button onclick='translateText()'>Translate</button>
+      <button onclick='playAudio()'>Play Audio</button>
+    </div>
+    <div class='result'>
+      <div><strong>Translation:</strong> <span id='translated'></span></div>
+      <div><strong>Phonetic:</strong> <span id='phonetic'></span></div>
+    </div>
+
+    <h2>Dictionary</h2>
     <table>
       <thead><tr><th>term</th><th>conlang</th></tr></thead>
       <tbody>{rows}</tbody>
     </table>
+
+    <script>
+      async function translateText() {{
+        const text = document.getElementById('src').value;
+        const r = await fetch('/api/v1/translate/text', {{
+          method: 'POST',
+          headers: {{'content-type':'application/json'}},
+          body: JSON.stringify({{text, mode:'auto'}})
+        }});
+        const j = await r.json();
+        document.getElementById('translated').textContent = j.translation || '';
+        document.getElementById('phonetic').textContent = j.phonetic || '';
+      }}
+
+      async function playAudio() {{
+        const translated = document.getElementById('translated').textContent;
+        if (!translated) return;
+        const r = await fetch('/api/v1/speech', {{
+          method: 'POST',
+          headers: {{'content-type':'application/json'}},
+          body: JSON.stringify({{text: translated, engine: 'local'}})
+        }});
+        const b = await r.arrayBuffer();
+        const blob = new Blob([b], {{type: 'audio/wav'}});
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.play();
+      }}
+    </script>
   </body>
 </html>"""
 
@@ -52,6 +99,14 @@ class DcgWebApp:
             {"term": term, "conlang": conlang}
             for term, conlang in sorted(self.generator.dictionary.items())
         ]
+
+    def _build_pipeline(self, mode: str) -> tuple[DcgTextPipeline, str]:
+        if mode in {"auto", "ai"}:
+            try:
+                return DcgTextPipeline(self.generator, OpenAICompatibleTextResolver()), "ai"
+            except Exception:
+                return DcgTextPipeline(self.generator, RuleBasedTextResolver()), "rule"
+        return DcgTextPipeline(self.generator, RuleBasedTextResolver()), "rule"
 
     def handle(self, method: str, path: str, query: dict[str, list[str]], body: bytes) -> tuple[int, str, bytes]:
         if method == "GET" and path == "/health":
@@ -74,8 +129,37 @@ class DcgWebApp:
         if method == "POST" and path == "/api/v1/translate":
             data: dict[str, Any] = json.loads(body.decode("utf-8"))
             translated = self.generator.translate_semantics(data["semantics"])
-            payload = json.dumps({"translation": translated}, ensure_ascii=False).encode("utf-8")
+            payload = json.dumps(
+                {"translation": translated, "phonetic": to_phonetic(translated)}, ensure_ascii=False
+            ).encode("utf-8")
             return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
+        if method == "POST" and path == "/api/v1/translate/text":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            pipeline, mode_used = self._build_pipeline(str(data.get("mode", "auto")))
+            try:
+                result = pipeline.translate_text(str(data["text"]))
+            except Exception:
+                pipeline = DcgTextPipeline(self.generator, RuleBasedTextResolver())
+                mode_used = "rule"
+                result = pipeline.translate_text(str(data["text"]))
+            result["phonetic"] = to_phonetic(result["translation"])
+            result["mode_used"] = mode_used
+            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+            return HTTPStatus.OK, "application/json; charset=utf-8", payload
+
+        if method == "POST" and path == "/api/v1/speech":
+            data: dict[str, Any] = json.loads(body.decode("utf-8"))
+            engine = str(data.get("engine", "local"))
+            text = str(data["text"])
+            if engine in {"openai", "auto"}:
+                try:
+                    wav = synthesize_openai_compatible(text)
+                except Exception:
+                    wav = synthesize_tone_wav(text)
+            else:
+                wav = synthesize_tone_wav(text)
+            return HTTPStatus.OK, "audio/wav", wav
 
         if method == "GET" and path == "/api/v1/dictionary/export":
             fmt = query.get("format", ["csv"])[0]

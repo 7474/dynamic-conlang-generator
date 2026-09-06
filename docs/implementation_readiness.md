@@ -44,12 +44,15 @@
 - APIキーをコードへ埋め込まない
 - 辞書互換性を維持する
 
-## 5. 初回実装タスク（推奨順）
-1. ~~OpenAPIと実装レスポンス整合~~ 完了（`tests/test_specs.py` で検証）
-2. ~~MCPツール入出力整合~~ 完了（既定 mode を `auto` に統一）
-3. ~~翻訳パイプライン精度改善~~ 完了（未登録語を自動補完）
-4. ~~設計支援の入出力安定化~~ 完了（コードフェンス応答を受理）
-5. ~~UIで翻訳→再生→辞書確認の一連導線を完成~~ 完了
+## 5. 実装状況
+
+| 項目 | 状態 | 検証 |
+|---|---|---|
+| OpenAPIと実装レスポンスの整合 | 済 | `tests/test_specs.py` |
+| MCPツール入出力の整合 | 済 | `tests/test_specs.py`, `tests/test_mcp_adapter.py` |
+| 未登録語の自動補完 | 済 | `tests/test_pipeline.py` |
+| 設計支援の入出力安定化 | 済 | `tests/test_design_support.py` |
+| UIの翻訳→再生→辞書確認の導線 | 済 | 手動E2E |
 
 ## 6. 次にやること
 - 辞書ストアのDB実装（`DictionaryStoreProtocol` を実装して差し替え）

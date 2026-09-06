@@ -533,8 +533,11 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         source_id = args.source_language.strip()  # borrow（docs/design.md 3.9）
         source_design = None
         if source_id:
-            source_store = LanguageStore(root, source_id)
-            if source_store.exists():
+            try:  # 借用元は dcg の管理外の言語名でもよい。あればその設計を使う
+                source_store = LanguageStore(root, source_id)
+            except ValueError:
+                source_store = None
+            if source_store is not None and source_store.exists():
                 source_design = source_store.load_design()
         candidate = engine.borrow(args.form, source_language=source_id, source_design=source_design)
         payload = {"source_language": source_id, "source_form": args.form, "form": candidate.form,

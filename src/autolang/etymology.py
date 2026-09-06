@@ -877,14 +877,15 @@ def families_list(entries: dict[str, "Entry"], roots: dict[str, "Root"]) -> list
 
 def service_engine(service: "LexiconService") -> EtymologyEngine:
     """`LexiconService` から engine を作る（設計・語根・既存語形・グロス索引を渡す）。"""
-    roots = service.store.load_roots()
+    roots = getattr(service, "roots", None) or service.store.load_roots()
     lookup: dict[str, str] = {}
     for term in sorted(service.entries):
         entry = service.entries[term]
-        if not entry.conlang or entry.status == "absent" or entry.passthrough:
+        # 複合語は索引に入れない。入れると構成語の解決が複合形に当たり、
+        # 「dragon」が Vrax-kenor になって次の複合語が Vrax-kenor-... になる。
+        if len(entry.gloss) != 1 or not entry.conlang or entry.status == "absent" or entry.passthrough:
             continue
-        for gloss in entry.gloss:
-            lookup.setdefault(str(gloss).strip().lower(), entry.conlang)
+        lookup.setdefault(str(entry.gloss[0]).strip().lower(), entry.conlang)
     engine = EtymologyEngine(service.design, roots, service.taken_forms(), lookup)
     engine.entries = dict(service.entries)
     return engine

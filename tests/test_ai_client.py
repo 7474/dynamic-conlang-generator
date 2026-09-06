@@ -59,8 +59,13 @@ class TestOpenAICompatibleTextResolver(unittest.TestCase):
         sentence = result["sentences"][0]
         self.assertEqual(sentence["used_terms"], ["猫", "走る"])
         self.assertEqual({a["term"] for a in result["added_terms"]}, {"猫", "走る"})
-        self.assertEqual(self.service.entries["猫"].conlang, self.service.generator.generate_word_from_gloss("cat"))
-        self.assertEqual(self.service.entries["猫"].origin, "gloss")
+        # The LLM gloss drives family-first generation (docs/design.md 3.3): the
+        # gloss decides the semantic field, and the field's root is recorded.
+        entry = self.service.entries["猫"]
+        self.assertEqual((entry.origin, entry.field), ("gloss", "beast"))
+        self.assertEqual(entry.etymology["root"], entry.conlang)
+        second = LexiconService(LanguageStore.create(Path(self.tmp.name) / "other", "default"))
+        self.assertEqual(second.register("猫", ["cat"]).conlang, entry.conlang)
         self.assertTrue(sentence["translation"].endswith("na"))
 
     def test_malformed_required_terms_are_ignored(self) -> None:

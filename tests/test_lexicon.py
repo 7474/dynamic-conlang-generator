@@ -139,5 +139,124 @@ class TestLexiconService(unittest.TestCase):
         self.assertEqual(set(data["entries"]["狼"]), set(Entry(conlang="x").to_dict()))
 
 
+class TestLexiconEtymology(unittest.TestCase):
+    """語族優先の生成・語根の保存・摩耗・検索・継承（docs/design.md 3.3 / 3.7-5、UC-15 / UC-17）。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "dictionary"
+        self.store = LanguageStore.create(self.root, "default")
+        self.service = LexiconService(self.store)
+
+    def test_same_field_shares_the_root_with_different_forms(self) -> None:
+        wolf = self.service.register("狼", ["wolf"])
+        dog = self.service.register("犬", ["dog"])
+        fox = self.service.register("狐", ["fox"])
+        roots = {e.etymology["root"] for e in (wolf, dog, fox)}
+        self.assertEqual(roots, {"vorak"})
+        forms = [wolf.conlang, dog.conlang, fox.conlang]
+        self.assertEqual(len(set(forms)), 3)
+        self.assertTrue(all(e.field == "beast" for e in (wolf, dog, fox)))
+        self.assertEqual(dog.etymology["steps"][0]["op"], "root")
+        self.assertIn(dog.etymology["steps"][1]["op"], ("affix", "ablaut"))
+        self.assertEqual(self.service.same_root("狼"), ["犬", "狐"])
+
+    def test_new_roots_are_saved_and_reused_after_reload(self) -> None:
+        self.service.register("狼", ["wolf"])
+        saved = self.store.load_roots()
+        self.assertEqual(saved["vorak"].field, "beast")
+        self.assertEqual(saved["vorak"].meaning, "wolf")
+
+        reloaded = LexiconService(self.store)
+        self.assertIn("vorak", reloaded.roots)
+        dog = reloaded.register("犬", ["dog"])
+        self.assertEqual(dog.etymology["root"], "vorak")
+        self.assertNotEqual(dog.conlang, "vorak")
+        self.assertEqual(sorted(self.store.load_roots()), ["vorak"])  # 派生は語根を増やさない
+
+    def test_persist_false_does_not_write_roots(self) -> None:
+        dry = LexiconService(self.store, persist=False)
+        dry.register("狼", ["wolf"])
+        self.assertIn("vorak", dry.roots)
+        self.assertEqual(self.store.load_roots(), {})
+
+    def test_word_kind_proper_wears_the_form(self) -> None:
+        entry = self.service.register("竜騎士", ["dragon", "knight"], word_kind="proper")
+        ops = [step["op"] for step in entry.etymology["steps"]]
+        self.assertEqual(ops[0], "compound")
+        self.assertEqual(entry.etymology["steps"][0]["form"], "Vrax-kenor")
+        self.assertIn("wear", ops)
+        self.assertNotEqual(entry.conlang, "Vrax-kenor")
+        self.assertEqual(entry.etymology["steps"][-1]["form"], entry.conlang)
+
+        other = LexiconService(LanguageStore.create(self.root, "proper"))
+        by_pos = other.register("竜の騎士", ["dragon", "knight"], pos="proper")
+        self.assertEqual(by_pos.conlang, entry.conlang)  # pos=proper は proper 扱い
+
+        plain = LexiconService(LanguageStore.create(self.root, "plain"))
+        self.assertEqual(plain.register("竜騎士", ["dragon", "knight"]).conlang, "Vrax-kenor")
+
+    def test_unclassified_field_still_registers(self) -> None:
+        entry = self.service.register("印", ["sigil"])
+        self.assertEqual((entry.field, entry.origin), ("", "gloss"))
+        self.assertTrue(entry.conlang)
+        self.assertEqual(entry.etymology["steps"][0]["op"], "root")
+        self.assertIn(entry.etymology["root"], self.store.load_roots())
+
+    def test_near_collision_warning_is_readable(self) -> None:
+        self.service.register("別語", conlang="sylvo", field="person")
+        forest = self.service.register("森", ["forest"])
+        self.assertEqual(forest.conlang, "sylva")
+        self.assertTrue(any("sylvo" in w for w in self.service.last_warnings))
+        self.service.register("狼", ["wolf"])
+        self.assertEqual(self.service.last_warnings, [])  # 語族内・遠い語では警告しない
+
+    def test_search_matches_every_field_and_filters(self) -> None:
+        self.service.register("狼", ["wolf"], aliases=["おおかみ"], introduced_in="第1話")
+        self.service.register("犬", ["dog"], introduced_in="第2話")
+        self.service.register("城", status="provisional", introduced_in="第2話")
+        self.service.revise("狼", "vorakh")
+
+        self.assertEqual([r["term"] for r in self.service.search("狼")], ["狼"])
+        self.assertEqual([r["term"] for r in self.service.search("vorakh")], ["狼"])
+        self.assertEqual([r["term"] for r in self.service.search("wolf")], ["狼"])
+        alias_hit = self.service.search("おおかみ")
+        self.assertEqual([(r["term"], r["matched"]) for r in alias_hit], [("狼", "alias")])
+        self.assertEqual(alias_hit[0]["conlang"], "vorakh")  # 旧形で引いても現行エントリ
+
+        self.assertEqual([r["term"] for r in self.service.search("", status="provisional")], ["城"])
+        self.assertEqual([r["term"] for r in self.service.search("", introduced_in="第2話")], ["城", "犬"])
+        self.assertEqual([r["term"] for r in self.service.search("", field="beast")], ["犬", "狼"])
+        self.assertEqual([r["term"] for r in self.service.search("", root="vorak")], ["犬", "狼"])
+        self.assertEqual(len(self.service.search("", limit=1)), 1)
+        self.assertEqual(self.service.search("o"), self.service.search("o"))  # 決定的
+
+    def test_inherit_maps_parent_canon_words_once(self) -> None:
+        self.service.register("狼", ["wolf"])
+        self.service.register("城", status="provisional")
+        self.service.set_gap("海", "untranslatable")
+        child = LexiconService(LanguageStore.create(
+            self.root, "old", parent_language_id="default",
+            derivation={"phonology_map": [["v", "w"]], "suffix_map": {"ak": "akh"}}))
+
+        preview = child.inherit(dry_run=True)
+        self.assertEqual(preview, [{"term": "狼", "conlang": "worakh", "parent_form": "vorak"}])
+        self.assertEqual(LexiconService(child.store).entries, {})
+
+        added = child.inherit(introduced_in="ep01")
+        self.assertEqual([row["term"] for row in added], ["狼"])  # provisional も gap も写さない
+        entry = child.entries["狼"]
+        self.assertEqual((entry.conlang, entry.origin, entry.status), ("worakh", "inherited", "provisional"))
+        self.assertEqual(entry.etymology["steps"][0]["detail"], "default:vorak")
+        self.assertEqual(child.inherit(), [])  # 2 回目は増えない
+        self.assertEqual(sorted(LexiconService(child.store).entries), ["狼"])
+
+    def test_borrow_gap_accepts_an_unknown_source_language(self) -> None:
+        entry = self.service.set_gap("海", "borrow", source_language="neighbor", gloss=["sea"])
+        self.assertEqual((entry.status, entry.gap.strategy, entry.gap.source_language), ("absent", "borrow", "neighbor"))
+        self.assertEqual(self.service.resolve("海").kind, "gap")
+
+
 if __name__ == "__main__":
     unittest.main()

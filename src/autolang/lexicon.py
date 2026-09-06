@@ -11,9 +11,12 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .dcg import RuleSet, WordGenerator
-from .design import field_for_gloss
-from .model import Entry, Gap, Lexicon, alias_index, conlang_index, now_iso
+from .etymology import Candidate, EtymologyEngine
+from .model import Entry, Gap, Lexicon, Root, alias_index, conlang_index, now_iso
 from .store import LanguageStore
+
+WORD_KINDS = ("proper", "basic", "default")
+_MATCH_ORDER = {"term": 0, "conlang": 1, "gloss": 2, "alias": 3}
 
 
 @dataclass
@@ -36,6 +39,11 @@ class LexiconService:
         self.rules = RuleSet.from_design(self.design)
         self.generator = WordGenerator(self.rules)
         self.entries: Lexicon = store.load_lexicon()
+        # 語根は語生成のたびに読み直さず、サービスが持つ 1 つの写しを使う（docs/design.md 3.3-4）。
+        self.roots: dict[str, Root] = store.load_roots()
+        self._roots_dirty = False
+        # 直近の register が出した語族外・編集距離1 の警告（docs/design.md 3.3-8）。
+        self.last_warnings: list[str] = []
         self._parent: "LexiconService | None" = None
         self._parent_loaded = False
 
@@ -64,6 +72,74 @@ class LexiconService:
 
     def taken_forms(self) -> set[str]:
         return {form for form in conlang_index(self.entries)}
+
+    @staticmethod
+    def _match_kind(term: str, entry: Entry, needle: str) -> str | None:
+        """一致した箇所（見出し語 / 架空語 / グロス / 別名）。空の検索語は全件に当たる。"""
+        if not needle:
+            return "term"
+        if needle in term.lower():
+            return "term"
+        if entry.conlang and needle in entry.conlang.lower():
+            return "conlang"
+        if any(needle in str(g).lower() for g in entry.gloss):
+            return "gloss"
+        if any(needle in str(a).lower() for a in entry.aliases):
+            return "alias"
+        return None
+
+    def search(
+        self,
+        query: str,
+        *,
+        status: str | None = None,
+        pos: str | None = None,
+        introduced_in: str | None = None,
+        field: str | None = None,
+        root: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """見出し語・架空語・グロス・別名の部分一致（FR-01、UC-15）。
+
+        別名で当たっても返るのは現行エントリ（見出し語）。並びは一致種別
+        （見出し語 → 架空語 → グロス → 別名）、次に見出し語の辞書順で決定的。
+        絞込は状態・品詞・導入位置・意味場・語族（語根）。
+        """
+        needle = str(query or "").strip().lower()
+        out: list[dict[str, Any]] = []
+        for term in sorted(self.entries):
+            entry = self.entries[term]
+            entry_root = (entry.etymology or {}).get("root")
+            if status and entry.status != status:
+                continue
+            if pos and entry.pos != pos:
+                continue
+            if introduced_in and entry.introduced_in != introduced_in:
+                continue
+            if field and (entry.field or "") != field:
+                continue
+            if root and entry_root != root:
+                continue
+            matched = self._match_kind(term, entry, needle)
+            if matched is None:
+                continue
+            out.append({
+                "term": term,
+                "conlang": entry.conlang,
+                "gloss": list(entry.gloss),
+                "pos": entry.pos,
+                "field": entry.field,
+                "origin": entry.origin,
+                "status": entry.status,
+                "aliases": list(entry.aliases),
+                "introduced_in": entry.introduced_in,
+                "root": entry_root,
+                "matched": matched,
+            })
+        out.sort(key=lambda row: (_MATCH_ORDER[row["matched"]], row["term"]))
+        if limit is not None and int(limit) >= 0:
+            out = out[: int(limit)]
+        return out
 
     def gap_for(self, term: str) -> tuple[str, Gap] | None:
         found = self.find(term)
@@ -121,16 +197,87 @@ class LexiconService:
     # --- mutations ---------------------------------------------------------
 
     def _save(self) -> None:
-        if self.persist:
-            self.store.save_lexicon(self.entries)
+        """辞書を書く。新しい語根があれば同じ書き込みで roots.json も書く（docs/design.md 7）。"""
+        if not self.persist:
+            return
+        self.store.save_lexicon(self.entries)
+        if self._roots_dirty:
+            self.store.save_roots(self.roots)
+            self._roots_dirty = False
 
-    def _etymology(self, op: str, form: str, meaning: str = "", detail: str = "") -> dict[str, Any]:
-        step: dict[str, Any] = {"op": op, "form": form}
-        if meaning:
-            step["meaning"] = meaning
-        if detail:
-            step["detail"] = detail
-        return {"root": None, "steps": [step], "loan_from": None}
+    def add_roots(self, roots: dict[str, Root]) -> list[str]:
+        """生成に伴う新しい語根を写しに足す。書き出しは `_save` が語の登録と一緒に行う。"""
+        added: list[str] = []
+        for form, root in sorted((roots or {}).items()):
+            if not form or form in self.roots:
+                continue
+            self.roots[form] = root
+            self._roots_dirty = True
+            added.append(form)
+        return added
+
+    def save_roots(self) -> None:
+        """語根だけを書き出す（辞書の書き込みを伴わない移行・修復用）。"""
+        if self.persist:
+            self.store.save_roots(self.roots)
+            self._roots_dirty = False
+
+    def _engine(self) -> EtymologyEngine:
+        """語生成用の engine（docs/design.md 3.3）。
+
+        語根は `store.load_roots()` ではなくサービスの写しを渡す。まだ書き出していない
+        新語根も同じ要求の中で語族の起点になり、`persist=False` でも一貫する。
+        """
+        lookup: dict[str, str] = {}
+        for headword in sorted(self.entries):
+            entry = self.entries[headword]
+            # 複合語の語形は構成語 1 語の訳ではないので、単一グロスの語だけを索引に入れる。
+            if not entry.conlang or entry.status == "absent" or entry.passthrough or len(entry.gloss) != 1:
+                continue
+            lookup.setdefault(entry.gloss[0].strip().lower(), entry.conlang)
+        engine = EtymologyEngine(self.design, self.roots, self.taken_forms(), lookup)
+        engine.entries = dict(self.entries)
+        return engine
+
+    def _apply_phonology(self, token: str) -> str:
+        """`phonology_replacements` を適用し、同じ字の重なりを畳む（docs/design.md 3.3-7）。"""
+        out = token
+        for src, dest in self.rules.phonology_replacements:
+            out = out.replace(src, dest)
+        compact: list[str] = []
+        for ch in out:
+            if not compact or compact[-1] != ch:
+                compact.append(ch)
+        return "".join(compact)
+
+    def _wear_level(self, word_kind: str, pos: str) -> int:
+        """語種の摩耗度（docs/design.md 3.3-6）。品詞 `proper` は固有名詞として扱う。"""
+        kind = str(word_kind or "default").strip().lower() or "default"
+        if pos == "proper":
+            kind = "proper"
+        if kind not in WORD_KINDS:
+            raise ValueError(f"word_kind must be one of {WORD_KINDS}")
+        levels = (self.design.get("wear_rules") or {}).get("levels") or {}
+        try:
+            return int(levels.get(kind, 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _generate(self, engine: EtymologyEngine, term: str, gloss_list: list[str], field: str) -> tuple[Candidate, str]:
+        """語を作る（docs/design.md 3.3 の手順 1〜5）。候補と決まった意味場を返す。"""
+        field_name = engine.field_for(gloss_list, field)
+        if len(gloss_list) > 1:  # 2. 複合語
+            candidate = engine.compound([engine.form_for_gloss(g) for g in gloss_list], gloss_list)
+        elif gloss_list or field_name:
+            # 3. 語族派生（未分類の意味場は語族を作らない）。4. 語根が無ければ新語根。
+            root = engine.default_root(field_name) if field_name else None
+            if root:
+                candidate = engine.derive_from_root(root, gloss_list[0] if gloss_list else "", field_name)
+            else:
+                candidate = engine.new_stem(gloss_list, field_name)
+        else:  # 5. グロスも意味場も無いときだけ見出し語の SHA-256 から合成する
+            candidate = engine.from_headword(term)
+        return candidate, field_name or candidate.field_name
 
     def register(
         self,
@@ -146,15 +293,24 @@ class LexiconService:
         note: str = "",
         aliases: Iterable[str] = (),
         passthrough: bool = False,
+        word_kind: str = "default",
     ) -> Entry:
-        """Register a term. Returns the existing entry unchanged if present."""
+        """Register a term. Returns the existing entry unchanged if present.
+
+        語形を指定しない登録は docs/design.md 3.3 の手順 1〜8 で作る。意味場に語根が
+        あれば語族から派生し、無ければ音象徴で新語根を合成する。見出し語の SHA-256 は
+        グロスも意味場も無いときの最後の手段。語族外・編集距離1 の警告は
+        `last_warnings` に残す。`word_kind` は `proper` / `basic` / `default`。
+        """
         if not isinstance(term, str) or not term.strip():
             raise ValueError("term must be a non-empty string")
+        self.last_warnings = []
         found = self.find(term)
         if found is not None:
             return found[1]
 
         gloss_list = [str(g).strip() for g in (gloss or []) if str(g).strip()]
+        level = self._wear_level(word_kind, pos)
         if passthrough:
             entry = Entry(conlang=None, gloss=gloss_list, pos=pos or "proper", field=field, origin="manual",
                           status=status, passthrough=True, aliases=list(aliases), introduced_in=introduced_in,
@@ -167,26 +323,32 @@ class LexiconService:
                 raise ValueError(f"conlang form already in use or reserved: {form}")
             entry = Entry(conlang=form, gloss=gloss_list, pos=pos, field=field, origin=origin or "manual", status=status,
                           aliases=list(aliases), introduced_in=introduced_in, note=note, design_version=self.design_version)
-        elif gloss_list:
-            taken = self.taken_forms()
-            base = self.generator.word_from_gloss_parts(gloss_list)
+        else:
+            engine = self._engine()
+            candidate, field_name = self._generate(engine, term, gloss_list, field)
+            steps = [dict(step) for step in candidate.steps]
+
+            worn, wear_steps = engine.wear(candidate.form, level)  # 6. 語種の摩耗
+            steps.extend(wear_steps)
+
+            base = self._apply_phonology(worn) if worn != candidate.form else worn  # 7. 音韻規則と一意性
             form = self.generator.unique_form(
                 lambda attempt: base if attempt == 0 else self.generator.generate_word_from_term(f"{term}#{attempt}"),
-                taken,
+                self.taken_forms(),
             )
-            op = "compound" if len(gloss_list) > 1 else "root"
-            entry = Entry(conlang=form, gloss=gloss_list, pos=pos, field=field or field_for_gloss(self.design, gloss_list[0]) or "",
-                          origin=origin or "gloss", status=status, etymology=self._etymology(op, form, " ".join(gloss_list)),
-                          aliases=list(aliases), introduced_in=introduced_in, note=note, design_version=self.design_version)
-        else:
-            taken = self.taken_forms()
-            form = self.generator.unique_form(
-                lambda attempt: self.generator.generate_word_from_term(term if attempt == 0 else f"{term}#{attempt}"),
-                taken,
+            if form != candidate.form and (not steps or steps[-1].get("form") != form):
+                steps.append({"op": "affix", "form": form, "detail": "unique"})
+
+            # 8. 語族外・編集距離1 の警告は戻り値と別に持つ（CLI が読む）。
+            self.last_warnings = list(candidate.warnings) + engine.near_collision_warnings(
+                form, field=field_name, root=candidate.root
             )
-            entry = Entry(conlang=form, gloss=[], pos=pos, field=field, origin=origin or "synthetic", status=status,
-                          etymology=self._etymology("root", form), aliases=list(aliases), introduced_in=introduced_in,
-                          note=note, design_version=self.design_version)
+            entry = Entry(conlang=form, gloss=gloss_list, pos=pos, field=field_name,
+                          origin=origin or ("gloss" if gloss_list else "synthetic"), status=status,
+                          etymology={"root": candidate.root, "steps": steps, "loan_from": candidate.loan_from},
+                          aliases=list(aliases), introduced_in=introduced_in, note=note,
+                          design_version=self.design_version)
+            self.add_roots(candidate.new_roots)
 
         problems = entry.problems(term)
         if problems:
@@ -211,6 +373,31 @@ class LexiconService:
         self.entries[term] = entry
         self._save()
         return entry
+
+    def inherit(self, introduced_in: str = "", dry_run: bool = False) -> list[dict[str, Any]]:
+        """親の更新を子に取り込む明示操作（docs/design.md 3.7-5）。
+
+        親の `canon` 語のうち、子に語も `absent` エントリも無いものだけを写像して
+        `provisional` / `inherited` で足す。2 回目以降は既にある語を飛ばすので増えない。
+        `dry_run` では何も書かない。
+        """
+        parent = self.parent()
+        if parent is None:
+            return []
+        out: list[dict[str, Any]] = []
+        for term in sorted(parent.entries):
+            entry = parent.entries[term]
+            if entry.status != "canon" or not entry.conlang or entry.passthrough:
+                continue
+            if self.find(term) is not None:
+                continue
+            mapped = self.map_from_parent(entry.conlang)
+            if dry_run:
+                out.append({"term": term, "conlang": mapped, "parent_form": entry.conlang})
+                continue
+            added = self.register_inherited(term, mapped, entry.conlang, introduced_in)
+            out.append({"term": term, "conlang": added.conlang, "parent_form": entry.conlang})
+        return out
 
     def set_gap(
         self,

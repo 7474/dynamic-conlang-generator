@@ -1,0 +1,50 @@
+[
+  {
+    "kind": "place",
+    "origin": "灰に覆われた森のそばにある村",
+    "parts": ["灰", "森", "村"],
+    "pattern": "descriptive"
+  },
+  {
+    "kind": "place",
+    "origin": "王が切り拓いた地",
+    "parts": ["王"],
+    "pattern": "possessive"
+  },
+  {
+    "kind": "place",
+    "origin": "竜を退けた戦にちなむ地",
+    "parts": ["竜", "戦"],
+    "pattern": "event"
+  },
+  {
+    "kind": "person",
+    "origin": "森を意味する名",
+    "parts": ["森"],
+    "pattern": "meaning"
+  },
+  {
+    "kind": "person",
+    "origin": "父の名を継ぐ子",
+    "parts": ["父", "子供"],
+    "pattern": "patronymic"
+  },
+  {
+    "kind": "family",
+    "origin": "竜騎士を討った家系の氏",
+    "parts": ["竜", "騎士"],
+    "pattern": "clan"
+  },
+  {
+    "kind": "family",
+    "origin": "鍛冶を家業とする一族の氏",
+    "parts": ["鍛冶"],
+    "pattern": "occupation"
+  },
+  {
+    "kind": "title",
+    "origin": "軍を率いる将への敬称",
+    "parts": ["将軍"],
+    "pattern": "role_honorific"
+  }
+]

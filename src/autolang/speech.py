@@ -11,10 +11,21 @@ from urllib import request
 
 @dataclass
 class OpenAICompatibleTTSConfig:
+    """External TTS settings. Environment only (NFR-04); CI passes secrets."""
+
     api_base: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini-tts"
     voice: str = "alloy"
     api_key_env: str = "OPENAI_API_KEY"
+
+    @classmethod
+    def from_env(cls) -> "OpenAICompatibleTTSConfig":
+        return cls(
+            api_base=os.getenv("DCG_TTS_API_BASE") or os.getenv("DCG_API_BASE") or cls.api_base,
+            model=os.getenv("DCG_TTS_MODEL") or cls.model,
+            voice=os.getenv("DCG_TTS_VOICE") or cls.voice,
+            api_key_env=os.getenv("DCG_TTS_API_KEY_ENV") or os.getenv("DCG_API_KEY_ENV") or cls.api_key_env,
+        )
 
 
 def to_phonetic(text: str) -> str:
@@ -53,10 +64,10 @@ def synthesize_tone_wav(text: str) -> bytes:
 
 
 def synthesize_openai_compatible(text: str, cfg: OpenAICompatibleTTSConfig | None = None) -> bytes:
-    cfg = cfg or OpenAICompatibleTTSConfig()
+    cfg = cfg or OpenAICompatibleTTSConfig.from_env()
     api_key = os.getenv(cfg.api_key_env)
     if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is not set")
+        raise RuntimeError(f"{cfg.api_key_env} is not set")
 
     endpoint = cfg.api_base.rstrip("/") + "/audio/speech"
     payload = {
@@ -89,7 +100,7 @@ def synthesize_with_fallback(
 
     Returns the audio and the engine that actually produced it.
     """
-    if engine in {"openai", "auto", "worker"} and tts_config is not None:
+    if engine in {"openai", "auto"} and tts_config is not None:
         try:
             return synthesize_openai_compatible(text, tts_config), "openai"
         except Exception:

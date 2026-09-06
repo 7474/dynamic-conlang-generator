@@ -11,19 +11,33 @@ from .pipeline import ResolvedText, TextResolver
 
 @dataclass
 class OpenAICompatibleConfig:
+    """Connection settings for the optional OpenAI-compatible LLM path.
+
+    Skills run with Claude as the model; this path is for the CLI on its own
+    and for CI. Settings come from the environment only (NFR-04).
+    """
+
     api_base: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini"
     api_key_env: str = "OPENAI_API_KEY"
 
+    @classmethod
+    def from_env(cls) -> "OpenAICompatibleConfig":
+        return cls(
+            api_base=os.getenv("DCG_API_BASE") or cls.api_base,
+            model=os.getenv("DCG_MODEL") or cls.model,
+            api_key_env=os.getenv("DCG_API_KEY_ENV") or cls.api_key_env,
+        )
+
 
 class OpenAICompatibleTextResolver(TextResolver):
     def __init__(self, config: OpenAICompatibleConfig | None = None) -> None:
-        self.config = config or OpenAICompatibleConfig()
+        self.config = config or OpenAICompatibleConfig.from_env()
 
     def resolve(self, text: str) -> ResolvedText:
         api_key = os.getenv(self.config.api_key_env)
         if not api_key:
-            raise RuntimeError("OPENAI_API_KEY is not set")
+            raise RuntimeError(f"{self.config.api_key_env} is not set")
 
         endpoint = self.config.api_base.rstrip("/") + "/chat/completions"
         payload = {
@@ -78,6 +92,3 @@ class OpenAICompatibleTextResolver(TextResolver):
             ordered_terms=[str(x) for x in ordered_terms],
         )
 
-
-# Backwards-compatible alias for callers that imported the private helper.
-_extract_json = extract_json

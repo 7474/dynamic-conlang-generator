@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib import request
 
+from .ai_client import OpenAICompatibleConfig
 from .jsonutil import extract_json
-from .worker import WorkerModelRequest
 
 
 @dataclass
@@ -17,8 +17,15 @@ class DesignSupportResult:
 
 
 class ConlangDesignSupport:
-    def __init__(self, worker: WorkerModelRequest | None = None) -> None:
-        self.worker = worker or WorkerModelRequest()
+    """Design proposals for CLI-standalone or CI use.
+
+    When Skills run, Claude writes the design itself; this class is the
+    OpenAI-compatible path with a rule-based fallback.
+    """
+
+    def __init__(self, config: OpenAICompatibleConfig | None = None, use_llm: bool = True) -> None:
+        self.config = config or OpenAICompatibleConfig.from_env()
+        self.use_llm = use_llm
 
     def propose_initial_design(self, settings: dict[str, Any]) -> DesignSupportResult:
         ai_result = self._call_ai("initial_design", settings)
@@ -88,16 +95,16 @@ class ConlangDesignSupport:
         return DesignSupportResult(mode_used="fallback", payload={"suggestions": suggestions})
 
     def _call_ai(self, task: str, body: dict[str, Any]) -> dict[str, Any] | None:
-        if self.worker.provider != "openai_compatible":
+        if not self.use_llm:
             return None
 
-        api_key = os.getenv(self.worker.api_key_env)
+        api_key = os.getenv(self.config.api_key_env)
         if not api_key:
             return None
 
-        endpoint = self.worker.api_base.rstrip("/") + "/chat/completions"
+        endpoint = self.config.api_base.rstrip("/") + "/chat/completions"
         payload = {
-            "model": self.worker.model,
+            "model": self.config.model,
             "temperature": 0.2,
             "messages": [
                 {

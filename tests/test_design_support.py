@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from src.autolang.design_support import ConlangDesignSupport
 from src.autolang.jsonutil import extract_json
-from src.autolang.worker import WorkerModelRequest
 
 
 def _chat_response(content: str):
@@ -37,20 +36,20 @@ class TestJsonUtil(unittest.TestCase):
 
 class TestDesignSupport(unittest.TestCase):
     def test_initial_design_fallback(self) -> None:
-        support = ConlangDesignSupport(WorkerModelRequest(provider="none"))
+        support = ConlangDesignSupport(use_llm=False)
         result = support.propose_initial_design({"genre": "fantasy", "tone": "elegant"})
         self.assertEqual(result.mode_used, "fallback")
         self.assertIn("model_language", result.payload)
 
     def test_revision_fallback(self) -> None:
-        support = ConlangDesignSupport(WorkerModelRequest(provider="none"))
+        support = ConlangDesignSupport(use_llm=False)
         current = {"model_language": "basque-like"}
         result = support.revise_design(current, {"request": "more soft vowels"})
         self.assertEqual(result.mode_used, "fallback")
         self.assertIn("revision_notes", result.payload)
 
     def test_lexicon_review_fallback_keeps_existing_mapping(self) -> None:
-        support = ConlangDesignSupport(WorkerModelRequest(provider="none"))
+        support = ConlangDesignSupport(use_llm=False)
         result = support.review_lexicon([{"term": "狼", "conlang": "vorak"}], {"goal": "consistency"})
         self.assertEqual(result.mode_used, "fallback")
         self.assertEqual(result.payload["suggestions"][0]["suggested"], "vorak")
@@ -58,7 +57,7 @@ class TestDesignSupport(unittest.TestCase):
     @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
     def test_ai_response_wrapped_in_code_fence_is_accepted(self) -> None:
         """FR-06: a fenced JSON reply must not be downgraded to fallback."""
-        support = ConlangDesignSupport(WorkerModelRequest())
+        support = ConlangDesignSupport()
         with patch("src.autolang.design_support.request.urlopen") as urlopen:
             urlopen.return_value = _chat_response('```json\n{"model_language": "ainu-like"}\n```')
             result = support.propose_initial_design({"genre": "fantasy"})
@@ -68,7 +67,7 @@ class TestDesignSupport(unittest.TestCase):
     @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
     def test_unusable_ai_response_falls_back(self) -> None:
         """NFR-01: malformed or failed AI calls degrade instead of raising."""
-        support = ConlangDesignSupport(WorkerModelRequest())
+        support = ConlangDesignSupport()
         for behaviour in [
             {"return_value": _chat_response("not json at all")},
             {"return_value": _chat_response("[1, 2]")},
@@ -82,7 +81,7 @@ class TestDesignSupport(unittest.TestCase):
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": ""})
     def test_missing_api_key_uses_fallback(self) -> None:
-        support = ConlangDesignSupport(WorkerModelRequest())
+        support = ConlangDesignSupport()
         result = support.propose_initial_design({"genre": "fantasy"})
         self.assertEqual(result.mode_used, "fallback")
 

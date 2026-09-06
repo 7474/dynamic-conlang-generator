@@ -1,0 +1,58 @@
+name: lint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Lint dictionaries (pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          if [ -d dictionary ]; then
+            python -m src.autolang.cli lint --all-languages --allow-provisional --base "origin/${{ github.base_ref }}" | tee lint.json
+          else
+            echo "no dictionary directory; nothing to lint"
+          fi
+      - name: Lint dictionaries (main)
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ -d dictionary ]; then
+            python -m src.autolang.cli lint --all-languages | tee lint.json
+          else
+            echo "no dictionary directory; nothing to lint"
+          fi
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f lint.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          data = json.load(open("lint.json"))
+          print("## dcg lint")
+          for r in data["reports"]:
+              c = r["counts"]
+              print(f"- **{r['language_id']}**: ok={r['ok']} entries={c.get('entries')} canon={c.get('canon')} provisional={c.get('provisional')} absent={c.get('absent')} errors={c.get('errors')} warnings={c.get('warnings')}")
+              for e in r["errors"][:20]:
+                  print(f"  - error `{e['check']}`: {e['message']}")
+              for w in r["warnings"][:20]:
+                  print(f"  - warning `{w['check']}`: {w['message']}")
+          PY
+          fi

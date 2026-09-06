@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.autolang.ai_client import OpenAICompatibleTextResolver
-from src.autolang.dcg import DictionaryStore, DynamicConlangGenerator
-from src.autolang.pipeline import DcgTextPipeline
-from src.autolang.web_service import DcgWebApp
+from src.autolang.ai_client import OpenAICompatibleConfig, OpenAICompatibleTextResolver
+from src.autolang.lexicon import LexiconService
+from src.autolang.pipeline import Translator
+from src.autolang.store import LanguageStore
 
 
 def _chat_response(payload: dict):
@@ -32,26 +32,36 @@ _RESOLVED = {
 }
 
 
+class TestOpenAICompatibleConfig(unittest.TestCase):
+    def test_defaults_and_env_overrides(self) -> None:
+        with patch.dict(os.environ, {"DCG_API_BASE": "", "DCG_API_KEY_ENV": "", "DCG_MODEL": ""}):
+            cfg = OpenAICompatibleConfig.from_env()
+        self.assertEqual((cfg.api_base, cfg.api_key_env, cfg.model), ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o-mini"))
+
+        env = {"DCG_API_BASE": "https://llm.internal/v1", "DCG_API_KEY_ENV": "DCG_LLM_KEY", "DCG_MODEL": "local"}
+        with patch.dict(os.environ, env):
+            cfg = OpenAICompatibleConfig.from_env()
+        self.assertEqual((cfg.api_base, cfg.api_key_env, cfg.model), ("https://llm.internal/v1", "DCG_LLM_KEY", "local"))
+
+
 @patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
 class TestOpenAICompatibleTextResolver(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.generator = DynamicConlangGenerator(
-            DictionaryStore(Path(self.tmp.name) / "lexicon.json")
-        )
+        self.service = LexiconService(LanguageStore.create(Path(self.tmp.name) / "dictionary", "default"))
 
-    def test_resolves_and_registers_ai_supplied_terms(self) -> None:
-        pipeline = DcgTextPipeline(self.generator, OpenAICompatibleTextResolver())
+    def test_llm_glosses_drive_registration(self) -> None:
+        translator = Translator(self.service, OpenAICompatibleTextResolver())
         with patch("src.autolang.ai_client.request.urlopen") as urlopen:
             urlopen.return_value = _chat_response(_RESOLVED)
-            result = pipeline.translate_text("猫が走った")
-
-        self.assertEqual(result["ordered_terms"], ["猫", "走る"])
-        self.assertEqual({x["term"] for x in result["added_terms"]}, {"猫", "走る"})
-        # AI glosses go through the gloss-based generator, not the synthetic one.
-        self.assertEqual(self.generator.dictionary["猫"], self.generator.generate_word_from_gloss("cat"))
-        self.assertTrue(result["translation"].endswith("na"))
+            result = translator.translate(["猫が走った"], record=False)
+        sentence = result["sentences"][0]
+        self.assertEqual(sentence["used_terms"], ["猫", "走る"])
+        self.assertEqual({a["term"] for a in result["added_terms"]}, {"猫", "走る"})
+        self.assertEqual(self.service.entries["猫"].conlang, self.service.generator.generate_word_from_gloss("cat"))
+        self.assertEqual(self.service.entries["猫"].origin, "gloss")
+        self.assertTrue(sentence["translation"].endswith("na"))
 
     def test_malformed_required_terms_are_ignored(self) -> None:
         resolver = OpenAICompatibleTextResolver()
@@ -69,51 +79,17 @@ class TestOpenAICompatibleTextResolver(unittest.TestCase):
         self.assertEqual(resolved.ordered_terms, [])
 
     def test_ordered_term_without_gloss_is_still_registered(self) -> None:
-        """No token is silently dropped when the resolver omits a required term."""
-        pipeline = DcgTextPipeline(self.generator, OpenAICompatibleTextResolver())
+        translator = Translator(self.service, OpenAICompatibleTextResolver())
         with patch("src.autolang.ai_client.request.urlopen") as urlopen:
-            urlopen.return_value = _chat_response(
-                {"semantics": {}, "required_terms": [], "ordered_terms": ["剣", "盾"]}
-            )
-            result = pipeline.translate_text("剣と盾")
-        self.assertEqual(len(result["translation"].split()), 2)
-        self.assertEqual({x["term"] for x in result["added_terms"]}, {"剣", "盾"})
+            urlopen.return_value = _chat_response({"semantics": {}, "required_terms": [], "ordered_terms": ["剣", "盾"]})
+            result = translator.translate(["剣と盾"], record=False)
+        self.assertEqual(len(result["sentences"][0]["translation"].split()), 2)
+        self.assertEqual({a["origin"] for a in result["added_terms"]}, {"synthetic"})
 
     def test_missing_api_key_raises(self) -> None:
         with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
             with self.assertRaisesRegex(RuntimeError, "OPENAI_API_KEY"):
                 OpenAICompatibleTextResolver().resolve("猫")
-
-
-@patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"})
-class TestWebServiceAiMode(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.app = DcgWebApp(Path(self.tmp.name) / "lexicon.json")
-
-    def _translate(self, mode: str) -> dict:
-        payload = json.dumps({"text": "猫が走った", "mode": mode}, ensure_ascii=False).encode()
-        status, _, body = self.app.handle("POST", "/api/v1/translate/text", {}, payload)
-        self.assertEqual(status, 200)
-        return json.loads(body.decode("utf-8"))
-
-    def test_ai_mode_reports_worker_model(self) -> None:
-        with patch("src.autolang.ai_client.request.urlopen") as urlopen:
-            urlopen.return_value = _chat_response(_RESOLVED)
-            data = self._translate("ai")
-        self.assertEqual(data["mode_used"], "ai")
-        self.assertEqual(data["worker_model"], "gpt-4o-mini")
-        self.assertEqual(data["ordered_terms"], ["猫", "走る"])
-
-    def test_ai_failure_falls_back_to_rules(self) -> None:
-        """NFR-01: an AI outage still yields a translation."""
-        with patch("src.autolang.ai_client.request.urlopen", side_effect=OSError("boom")):
-            data = self._translate("auto")
-        self.assertEqual(data["mode_used"], "rule")
-        self.assertEqual(data["worker_model"], "rule-based-fallback")
-        self.assertEqual(data["ordered_terms"], ["猫", "走"])
-        self.assertTrue(data["translation"])
 
 
 if __name__ == "__main__":

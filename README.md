@@ -1,60 +1,70 @@
 # dynamic-conlang-generator
 
-架空言語を運用生成するための実験・実装リポジトリです。
+物語制作で使う架空言語を、辞書として育てながら運用するためのリポジトリです。
 
-## Repository Scope
-- DCG のコンセプト/要件/設計
-- Web API / MCP / UI 実装
-- 辞書エクスポート・音声機能
-- テスト
+実現方式は「リポジトリ＋Claude Skills＋決定的 CLI＋GitHub」（`docs/realization_options.md` 方式C）。
+辞書は JSON でこのリポジトリに置き、判断は Skills と人が、決定的な処理は CLI が、正典化は Pull Request が担います。
 
 ## Documents
-- `docs/concept.md`
-- `docs/key_concerns.md`
-- `docs/use_cases.md`
-- `docs/requirements.md`
-- `docs/design.md`
-- `docs/implementation_readiness.md`
-- `docs/implementation_prompt.md`
-- `docs/spec_review.md`（仕様レビューと見直し項目）
-- `docs/realization_options.md`（実現方式の比較: コアシステム / Skills＋CLI＋GitHub）
-- `specs/openapi.yaml`
-- `specs/mcp_tools.json`
+- `docs/concept.md` コンセプトと基本方針
+- `docs/key_concerns.md` 主要関心事
+- `docs/use_cases.md` 運用ユースケースと要件トレース
+- `docs/requirements.md` 要求仕様
+- `docs/design.md` 設計仕様
+- `docs/realization_options.md` 実現方式の比較と決定
+- `docs/implementation_readiness.md` 実装フェーズと実装状況
+- `docs/implementation_prompt.md` 実装セッション開始用プロンプト
+- `docs/spec_review.md` 仕様レビューと改訂の記録
+- `specs/cli.json` CLI の契約（コマンド・引数・出力キー）
 
 ## Quick Start
 ```bash
 python -m unittest discover -s tests -p 'test_*.py'
-python -m src.autolang.web_service --host 127.0.0.1 --port 8080
-python -m src.autolang.mcp_adapter --dictionary dictionary/lexicon.json
-python -m src.autolang.cli translate-text 昨日森で狼を見た
+
+# 言語を作る（既存の平坦な dictionary/lexicon.json は default 言語として読めます）
+python -m src.autolang.cli create-language --id default
+
+# 台詞を翻訳する。未登録語は provisional で登録され、翻訳履歴に残る
+python -m src.autolang.cli translate "昨日森で狼を見た" --introduced-in 第1話
+
+# 既登録語だけで決定的に訳す（LLM も補完も使わない）
+python -m src.autolang.cli translate "昨日森で狼を見た" --dictionary-only --no-record
+
+# 仮登録を話単位で確定し、不変条件を検証する
+python -m src.autolang.cli confirm --introduced-in 第1話
+python -m src.autolang.cli lint
+
+# 出力
+python -m src.autolang.cli export --format tsv --columns term,conlang,gloss,etymology
+python -m src.autolang.cli gaps
 ```
 
-## 動作の要点
-- Web/MCP は同じ辞書を共有します。更新は POSIX ファイルロックとアトミック置換で
-  同期され、読み取り時には最新の内容を取得します。
-- 翻訳は未登録語を自動的に辞書へ登録し、`added_terms` に列挙します。
-  AI worker が使えない場合は字種ベースのルール解析へフォールバックし、
-  内容語を落とさずに訳文を返します（`mode_used` が `rule` になります）。
-- 合成語は見出し語から決定的に生成されるため、同じ入力・同じ辞書状態なら
-  常に同じ訳文になります。
-- 音声は外部TTSを優先し、失敗時や wav 以外が返った場合はローカル合成へ切り替えます。
-  実際に使ったエンジンは `X-DCG-Engine` ヘッダ（MCPは `engine_used`）で分かります。
-- Web API のリクエスト本文は最大 1 MiB、読み取りタイムアウトは 10 秒です。
-- 内容語を取り出せない入力（空文字・記号のみ）は 400 を返します。
+全コマンドは JSON を1つ出力します。終了コードは 0 成功、1 エラー（`{"error": ...}`）、2 lint エラー。
+一覧は `specs/cli.json` と `python -m src.autolang.cli --help`。
+
+## 辞書の配置
+```
+dictionary/<language_id>/
+  language.json          言語の情報（親言語・派生規則・現行設計版）
+  lexicon.json           辞書。1エントリ1行
+  roots.json             語根
+  designs/<version>.json 言語設計（全版を保持）
+  translations/<導入位置>.jsonl 翻訳履歴
+```
+
+## 運用の流れ
+1. 作業ブランチで Skills または CLI が翻訳・登録し、新語は `provisional` で入る
+2. `lint --allow-provisional` を通して Pull Request を開く
+3. レビューで確認し、`confirm --introduced-in <話>` を経てマージする。main に `provisional` は残さない（CI の `lint` が検出）
+4. 語の改訂は `revise`。旧形は別名に残り、影響する翻訳履歴は `retranslate` で更新する
+5. 巻き戻しは `git revert`
 
 ## 設定（環境変数）
 | 変数 | 用途 |
 |---|---|
-| `OPENAI_API_KEY` | 既定のAPIキー |
-| `DCG_API_BASE` | OpenAI互換エンドポイントの既定値 |
-| `DCG_API_KEY_ENV` | APIキーを読む環境変数名の既定値 |
-| `DCG_ALLOWED_API_BASES` | リクエストで指定を許すエンドポイント（カンマ区切り） |
-| `DCG_ALLOWED_API_KEY_ENVS` | リクエストで指定を許すキー変数名（カンマ区切り） |
-| `DCG_MODEL` / `DCG_TTS_MODEL` / `DCG_TTS_VOICE` | 既定モデル・音声 |
+| `DCG_ROOT` / `DCG_LANGUAGE` | `--root` / `--language` の既定値 |
+| `DCG_REQUIRE_LANGUAGE_ID` | `1` で `default` 言語を無効化し `--language` を必須にする |
+| `OPENAI_API_KEY`, `DCG_API_BASE`, `DCG_API_KEY_ENV`, `DCG_MODEL` | CLI 単体・CI で OpenAI 互換 LLM を使うときの接続先 |
+| `DCG_TTS_API_BASE`, `DCG_TTS_API_KEY_ENV`, `DCG_TTS_MODEL`, `DCG_TTS_VOICE` | 外部 TTS。未設定時はローカル合成音 |
 
-リクエストの `worker.api_base` / `worker.api_key_env` は上記で許可した値のみ採用され、
-それ以外は既定値へ戻されます（APIキーの流出防止）。
-
-## テスト
-`tests/test_specs.py` の OpenAPI 整合テストのみ PyYAML を使い、未導入の環境では
-自動的に skip されます。それ以外は標準ライブラリだけで動作します。
+Skills を Claude Code で実行するときは Claude 自身が推論を担うため、LLM のキーは不要です。

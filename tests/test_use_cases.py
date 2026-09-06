@@ -33,9 +33,22 @@ SAMPLE_LINES = SAMPLES / "lines.txt"
 SAMPLE_GAPS = SAMPLES / "gaps.json"
 SAMPLE_NAMES = SAMPLES / "names.json"
 
+#: `samples/lines.txt` の台詞（1 行 1 文）。ユースケースの入力に使う。
+SAMPLE_SENTENCES: list[str] = [
+    line.strip() for line in SAMPLE_LINES.read_text(encoding="utf-8").splitlines() if line.strip()
+]
+
 #: 組み込みの種語彙（dcg.SEED_LEXICON）のグロス。設計の音素目録に関わらず固定の語形を
 #: 返すので、音節構造の確認からは外す（notes 参照）。
 SEED_GLOSSES = ("wolf", "dragon", "knight", "forest", "see", "yesterday")
+
+
+def sample_line(needle: str) -> str:
+    """`samples/lines.txt` から指定の語を含む最初の台詞を取る。"""
+    for line in SAMPLE_SENTENCES:
+        if needle in line:
+            return line
+    raise AssertionError(f"samples/lines.txt に {needle!r} を含む行が無い")
 
 
 def load_design(path: Path = SAMPLE_DESIGN) -> dict[str, Any]:
@@ -275,7 +288,7 @@ class TestUC03TranslateAndConfirm(UseCaseCase):
     def setUp(self) -> None:
         super().setUp()
         self.create("main")
-        self.line = "昨日森で狼を見た"
+        self.line = SAMPLE_SENTENCES[0]  # 「昨日森で狼を見た。」
 
     def test_uc03_second_pass_translation_registers_no_new_word(self) -> None:
         """2 周目の翻訳で新規登録が 0 件になること。"""
@@ -788,11 +801,23 @@ class TestUC14Speech(UseCaseCase):
 
     def test_uc14_external_tts_failure_falls_back_without_an_error(self) -> None:
         """外部 TTS が止まっていてもエラーにならず、ローカル音に落ちて wav が返ること。"""
-        out = self.work / "fallback.wav"
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "", "DCG_TTS_API_BASE": "http://127.0.0.1:9/v1"}, clear=False):
-            payload = self.dcg("speech", "vorak mir na", "--out", str(out), "--engine", "auto",
-                               "--voice", "alto", language="main")
+        # (1) 鍵が無い（外部 TTS を呼べない）。ネットワークには出ない。
+        out = self.work / "no-key.wav"
+        payload = self.dcg("speech", "vorak mir na", "--out", str(out), "--engine", "auto",
+                           "--voice", "alto", language="main")
         self.assertEqual(payload["engine_used"], "local")  # 使ったエンジンが分かる
+        self.assertTrue(is_wav(out.read_bytes()))
+
+        # (2) 外部 TTS が例外を返す（停止・障害）。
+        out = self.work / "tts-down.wav"
+        with patch("src.autolang.speech.synthesize_openai_compatible",
+                   side_effect=RuntimeError("tts is down")) as stub:
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False):
+                payload = self.dcg("speech", "vorak mir na", "--out", str(out), "--engine", "openai",
+                                   language="main")
+        self.assertTrue(stub.called)
+        self.assertEqual(stub.call_args.args[0], payload["guide"])  # 外部 TTS へ渡すのは発音ガイド
+        self.assertEqual(payload["engine_used"], "local")
         self.assertTrue(is_wav(out.read_bytes()))
 
     def test_uc14_site_offers_audio_for_translations(self) -> None:
@@ -1050,7 +1075,7 @@ class TestUC19AbsentConcepts(UseCaseCase):
     def test_uc19_absent_concepts_are_never_completed_as_new_words(self) -> None:
         """欠落概念が翻訳で新語として登録されないこと。"""
         before = dict(self.forms())
-        for line in ("神は嘘を許さない", "この民は海を知らない"):
+        for line in (sample_line("嘘"), sample_line("海")):
             with self.subTest(line=line):
                 payload = self.dcg("translate", line, "--introduced-in", "第7話", language="main")
                 added = {item["term"] for item in payload["added_terms"]}
@@ -1066,13 +1091,13 @@ class TestUC19AbsentConcepts(UseCaseCase):
 
     def test_uc19_each_strategy_renders_as_configured(self) -> None:
         """方針ごとに定めた出力（言い換え・借用語・マーカー・エラー）になること。"""
-        circumlocution = self.dcg("translate", "神は嘘を許さない", "--introduced-in", "第7話", language="main")
+        circumlocution = self.dcg("translate", sample_line("嘘"), "--introduced-in", "第7話", language="main")
         gap = circumlocution["gaps"][0]
         self.assertEqual(gap["strategy"], "circumlocution")
         self.assertEqual(gap["rendered"], " ".join(self.forms()[part] for part in ("曲がる", "言葉")))
         self.assertIn(gap["rendered"], circumlocution["sentences"][0]["translation"])
 
-        borrowed = self.dcg("translate", "隣国の茶を飲んだことがあるか", "--introduced-in", "第7話", language="main")
+        borrowed = self.dcg("translate", sample_line("茶"), "--introduced-in", "第7話", language="main")
         loan = [item for item in borrowed["gaps"] if item["term"] == "茶"][0]
         self.assertEqual(loan["strategy"], "borrow")
         self.assertEqual(loan["source_language"], "old-vrax")
@@ -1082,7 +1107,7 @@ class TestUC19AbsentConcepts(UseCaseCase):
         self.assertEqual(loan_entry.status, "provisional")
         self.assertEqual((loan_entry.etymology or {}).get("loan_from"), "old-vrax")
 
-        untranslatable = self.dcg("translate", "この民は海を知らない", "--introduced-in", "第7話", language="main")
+        untranslatable = self.dcg("translate", sample_line("海"), "--introduced-in", "第7話", language="main")
         empty = [item for item in untranslatable["gaps"] if item["term"] == "海"][0]
         self.assertEqual(empty["strategy"], "untranslatable")
         self.assertEqual(empty["rendered"], self.marker)
@@ -1094,7 +1119,7 @@ class TestUC19AbsentConcepts(UseCaseCase):
         # 禁止概念を含む要求では登録も履歴保存も行わない。
         self.assertNotIn("語", self.forms())
         self.assertEqual(list(LanguageStore(self.root, "main").iter_translations("第7話"))[-1].source_text,
-                         "この民は海を知らない")
+                         sample_line("海"))
 
     def test_uc19_dry_run_detects_forbidden_concepts_in_advance(self) -> None:
         """`dry_run` で禁止概念の含有を事前に検出でき、辞書は書き換わらないこと。"""
@@ -1109,20 +1134,20 @@ class TestUC19AbsentConcepts(UseCaseCase):
     def test_uc19_child_languages_inherit_the_gaps(self) -> None:
         """派生言語が親の欠落を継承し、子でも補完されないこと。"""
         self.dcg("derive-language", "--id", "child", "--parent", "main", "--phonology", "v>b")
-        payload = self.dcg("translate", "この民は海を知らない", "--introduced-in", "c1", language="child")
+        payload = self.dcg("translate", sample_line("海"), "--introduced-in", "c1", language="child")
         self.assertEqual([gap["strategy"] for gap in payload["gaps"]], ["untranslatable"])
         self.assertIn(self.marker, payload["sentences"][0]["translation"])
         self.assertNotIn("海", self.forms("child"))
 
     def test_uc19_clearing_a_gap_restores_completion(self) -> None:
         """概念を獲得して欠落を解除すると、以後は通常どおり補完されること。"""
-        blocked = self.dcg("translate", "この民は海を知らない", "--introduced-in", "第7話", language="main")
+        blocked = self.dcg("translate", sample_line("海"), "--introduced-in", "第7話", language="main")
         self.assertIn(self.marker, blocked["sentences"][0]["translation"])
 
         self.dcg("clear-gap", "海", language="main")
         self.assertNotIn("海", self.service().entries)
 
-        opened = self.dcg("translate", "この民は海を知らない", "--introduced-in", "第9話", language="main")
+        opened = self.dcg("translate", sample_line("海"), "--introduced-in", "第9話", language="main")
         self.assertEqual(opened["gaps"], [])
         self.assertNotIn(self.marker, opened["sentences"][0]["translation"])
         self.assertIn("海", [item["term"] for item in opened["added_terms"]])

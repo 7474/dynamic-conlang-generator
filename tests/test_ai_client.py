@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.autolang.ai_client import OpenAICompatibleConfig, OpenAICompatibleTextResolver
-from src.autolang.dcg import DictionaryStore, DynamicConlangGenerator
-from src.autolang.pipeline import DcgTextPipeline
+from src.autolang.lexicon import LexiconService
+from src.autolang.pipeline import Translator
+from src.autolang.store import LanguageStore
 
 
 def _chat_response(payload: dict):
@@ -35,9 +36,7 @@ class TestOpenAICompatibleConfig(unittest.TestCase):
     def test_defaults_and_env_overrides(self) -> None:
         with patch.dict(os.environ, {"DCG_API_BASE": "", "DCG_API_KEY_ENV": "", "DCG_MODEL": ""}):
             cfg = OpenAICompatibleConfig.from_env()
-        self.assertEqual(cfg.api_base, "https://api.openai.com/v1")
-        self.assertEqual(cfg.api_key_env, "OPENAI_API_KEY")
-        self.assertEqual(cfg.model, "gpt-4o-mini")
+        self.assertEqual((cfg.api_base, cfg.api_key_env, cfg.model), ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o-mini"))
 
         env = {"DCG_API_BASE": "https://llm.internal/v1", "DCG_API_KEY_ENV": "DCG_LLM_KEY", "DCG_MODEL": "local"}
         with patch.dict(os.environ, env):
@@ -50,20 +49,19 @@ class TestOpenAICompatibleTextResolver(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.generator = DynamicConlangGenerator(
-            DictionaryStore(Path(self.tmp.name) / "lexicon.json")
-        )
+        self.service = LexiconService(LanguageStore.create(Path(self.tmp.name) / "dictionary", "default"))
 
-    def test_resolves_and_registers_ai_supplied_terms(self) -> None:
-        pipeline = DcgTextPipeline(self.generator, OpenAICompatibleTextResolver())
+    def test_llm_glosses_drive_registration(self) -> None:
+        translator = Translator(self.service, OpenAICompatibleTextResolver())
         with patch("src.autolang.ai_client.request.urlopen") as urlopen:
             urlopen.return_value = _chat_response(_RESOLVED)
-            result = pipeline.translate_text("猫が走った")
-
-        self.assertEqual(result["ordered_terms"], ["猫", "走る"])
-        self.assertEqual({x["term"] for x in result["added_terms"]}, {"猫", "走る"})
-        self.assertEqual(self.generator.dictionary["猫"], self.generator.generate_word_from_gloss("cat"))
-        self.assertTrue(result["translation"].endswith("na"))
+            result = translator.translate(["猫が走った"], record=False)
+        sentence = result["sentences"][0]
+        self.assertEqual(sentence["used_terms"], ["猫", "走る"])
+        self.assertEqual({a["term"] for a in result["added_terms"]}, {"猫", "走る"})
+        self.assertEqual(self.service.entries["猫"].conlang, self.service.generator.generate_word_from_gloss("cat"))
+        self.assertEqual(self.service.entries["猫"].origin, "gloss")
+        self.assertTrue(sentence["translation"].endswith("na"))
 
     def test_malformed_required_terms_are_ignored(self) -> None:
         resolver = OpenAICompatibleTextResolver()
@@ -81,14 +79,12 @@ class TestOpenAICompatibleTextResolver(unittest.TestCase):
         self.assertEqual(resolved.ordered_terms, [])
 
     def test_ordered_term_without_gloss_is_still_registered(self) -> None:
-        pipeline = DcgTextPipeline(self.generator, OpenAICompatibleTextResolver())
+        translator = Translator(self.service, OpenAICompatibleTextResolver())
         with patch("src.autolang.ai_client.request.urlopen") as urlopen:
-            urlopen.return_value = _chat_response(
-                {"semantics": {}, "required_terms": [], "ordered_terms": ["剣", "盾"]}
-            )
-            result = pipeline.translate_text("剣と盾")
-        self.assertEqual(len(result["translation"].split()), 2)
-        self.assertEqual({x["term"] for x in result["added_terms"]}, {"剣", "盾"})
+            urlopen.return_value = _chat_response({"semantics": {}, "required_terms": [], "ordered_terms": ["剣", "盾"]})
+            result = translator.translate(["剣と盾"], record=False)
+        self.assertEqual(len(result["sentences"][0]["translation"].split()), 2)
+        self.assertEqual({a["origin"] for a in result["added_terms"]}, {"synthetic"})
 
     def test_missing_api_key_raises(self) -> None:
         with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):

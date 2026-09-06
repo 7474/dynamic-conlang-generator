@@ -1,0 +1,368 @@
+{
+  "name": "dcg",
+  "version": "0.5.0",
+  "description": "Deterministic CLI core. Every command prints one JSON object. Exit 0 success, 1 error ({\"error\": ...}), 2 lint errors. Global options: --root DIR (default 'dictionary'), --language ID (default 'default'; required when DCG_REQUIRE_LANGUAGE_ID=1).",
+  "commands": [
+    {
+      "name": "list-languages",
+      "args": [],
+      "output_keys": [
+        "root",
+        "languages"
+      ],
+      "writes": false
+    },
+    {
+      "name": "create-language",
+      "args": [
+        "--id",
+        "--name",
+        "--parent",
+        "--design"
+      ],
+      "output_keys": [
+        "created",
+        "design_version"
+      ],
+      "writes": true
+    },
+    {
+      "name": "design",
+      "args": [
+        "--version"
+      ],
+      "output_keys": [
+        "language_id",
+        "versions",
+        "design",
+        "grammar"
+      ],
+      "writes": false
+    },
+    {
+      "name": "apply-design",
+      "args": [
+        "file"
+      ],
+      "output_keys": [
+        "language_id",
+        "design_version"
+      ],
+      "writes": true
+    },
+    {
+      "name": "lint",
+      "args": [
+        "--base",
+        "--allow-provisional",
+        "--all-languages",
+        "--repo-root"
+      ],
+      "output_keys": [
+        "ok",
+        "reports"
+      ],
+      "writes": false
+    },
+    {
+      "name": "translate",
+      "args": [
+        "sentences...",
+        "--file",
+        "--dictionary-only",
+        "--introduced-in",
+        "--dry-run",
+        "--no-record",
+        "--strict"
+      ],
+      "output_keys": [
+        "language_id",
+        "design_version",
+        "introduced_in",
+        "dry_run",
+        "mode_used",
+        "sentences",
+        "gaps",
+        "unresolved",
+        "recorded"
+      ],
+      "writes": true
+    },
+    {
+      "name": "register",
+      "args": [
+        "term",
+        "gloss...",
+        "--conlang",
+        "--pos",
+        "--field",
+        "--status",
+        "--introduced-in",
+        "--note",
+        "--alias",
+        "--passthrough"
+      ],
+      "output_keys": [
+        "term",
+        "entry"
+      ],
+      "writes": true
+    },
+    {
+      "name": "confirm",
+      "args": [
+        "terms...",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "confirmed"
+      ],
+      "writes": true
+    },
+    {
+      "name": "reject",
+      "args": [
+        "terms...",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "rejected"
+      ],
+      "writes": true
+    },
+    {
+      "name": "revise",
+      "args": [
+        "term",
+        "new_form"
+      ],
+      "output_keys": [
+        "term",
+        "entry",
+        "impact",
+        "same_root"
+      ],
+      "writes": true
+    },
+    {
+      "name": "deprecate",
+      "args": [
+        "term"
+      ],
+      "output_keys": [
+        "term",
+        "entry",
+        "impact"
+      ],
+      "writes": true
+    },
+    {
+      "name": "lock",
+      "args": [
+        "term",
+        "--unlock"
+      ],
+      "output_keys": [
+        "term",
+        "entry"
+      ],
+      "writes": true
+    },
+    {
+      "name": "alias",
+      "args": [
+        "term",
+        "alias"
+      ],
+      "output_keys": [
+        "term",
+        "entry"
+      ],
+      "writes": true
+    },
+    {
+      "name": "set-gap",
+      "args": [
+        "term",
+        "--strategy",
+        "--expression",
+        "--source-language",
+        "--note",
+        "--gloss",
+        "--field",
+        "--introduced-in"
+      ],
+      "output_keys": [
+        "term",
+        "entry"
+      ],
+      "writes": true
+    },
+    {
+      "name": "clear-gap",
+      "args": [
+        "term"
+      ],
+      "output_keys": [
+        "term",
+        "cleared"
+      ],
+      "writes": true
+    },
+    {
+      "name": "gaps",
+      "args": [],
+      "output_keys": [
+        "language_id",
+        "gaps"
+      ],
+      "writes": false
+    },
+    {
+      "name": "export",
+      "args": [
+        "--format",
+        "--columns",
+        "--sort",
+        "--status",
+        "--out"
+      ],
+      "output_keys": [
+        "format",
+        "content"
+      ],
+      "writes": false
+    },
+    {
+      "name": "import",
+      "args": [
+        "file",
+        "--format",
+        "--dry-run",
+        "--status"
+      ],
+      "output_keys": [
+        "dry_run",
+        "summary",
+        "results"
+      ],
+      "writes": true
+    },
+    {
+      "name": "export-language",
+      "args": [
+        "--out"
+      ],
+      "output_keys": [
+        "language",
+        "designs",
+        "lexicon",
+        "roots",
+        "translations"
+      ],
+      "writes": false
+    },
+    {
+      "name": "import-language",
+      "args": [
+        "file",
+        "--as"
+      ],
+      "output_keys": [
+        "imported",
+        "entries"
+      ],
+      "writes": true
+    },
+    {
+      "name": "retranslate",
+      "args": [
+        "--introduced-in",
+        "--dry-run"
+      ],
+      "output_keys": [
+        "changed",
+        "skipped",
+        "dry_run"
+      ],
+      "writes": true
+    },
+    {
+      "name": "impact",
+      "args": [
+        "term"
+      ],
+      "output_keys": [
+        "term",
+        "impact",
+        "translations",
+        "same_root"
+      ],
+      "writes": false
+    },
+    {
+      "name": "derive",
+      "args": [
+        "base",
+        "category"
+      ],
+      "output_keys": [
+        "value"
+      ],
+      "writes": false
+    },
+    {
+      "name": "translate-semantics",
+      "args": [
+        "semantics"
+      ],
+      "output_keys": [
+        "translation",
+        "phonetic"
+      ],
+      "writes": false
+    },
+    {
+      "name": "analyze",
+      "args": [
+        "sentence"
+      ],
+      "output_keys": [
+        "semantics"
+      ],
+      "writes": false
+    },
+    {
+      "name": "speech",
+      "args": [
+        "text",
+        "--out",
+        "--engine"
+      ],
+      "output_keys": [
+        "out",
+        "engine_used",
+        "bytes",
+        "phonetic"
+      ],
+      "writes": false
+    }
+  ],
+  "entry_schema": {
+    "conlang": "string|null",
+    "gloss": "string[]",
+    "pos": "string",
+    "field": "string",
+    "origin": "gloss|synthetic|ai|manual|inherited|loan",
+    "status": "provisional|canon|deprecated|absent",
+    "locked": "boolean",
+    "passthrough": "boolean",
+    "aliases": "string[]",
+    "etymology": "object|null",
+    "gap": "object (absent only)",
+    "introduced_in": "string",
+    "created_at": "ISO8601",
+    "design_version": "integer",
+    "note": "string"
+  }
+}

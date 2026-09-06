@@ -1,0 +1,143 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from src.autolang.lexicon import LexiconService
+from src.autolang.model import Entry
+from src.autolang.store import LanguageStore
+
+
+class TestLexiconService(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "dictionary"
+        self.store = LanguageStore.create(self.root, "default")
+        self.service = LexiconService(self.store)
+
+    def reload(self) -> LexiconService:
+        return LexiconService(self.store)
+
+    def test_register_from_gloss_and_compound(self) -> None:
+        wolf = self.service.register("狼", ["wolf"], introduced_in="第1話")
+        self.assertEqual((wolf.conlang, wolf.origin, wolf.status, wolf.field), ("vorak", "gloss", "canon", "beast"))
+        self.assertEqual(wolf.etymology["steps"][0]["op"], "root")
+        rider = self.service.register("竜騎士", ["dragon", "knight"])
+        self.assertEqual(rider.conlang, "Vrax-kenor")
+        self.assertEqual(rider.etymology["steps"][0]["op"], "compound")
+        self.assertEqual(self.reload().find("狼")[1].conlang, "vorak")
+        # re-registering returns the stored entry unchanged
+        self.assertEqual(self.service.register("狼", ["dragon"]).conlang, "vorak")
+
+    def test_manual_form_and_uniqueness(self) -> None:
+        self.service.register("狼", ["wolf"])
+        with self.assertRaisesRegex(ValueError, "already in use"):
+            self.service.register("犬", conlang="vorak")
+        entry = self.service.register("王都", conlang="Vraxan", pos="proper")
+        self.assertEqual((entry.origin, entry.etymology), ("manual", None))
+
+    def test_generated_forms_avoid_collisions_and_reserved(self) -> None:
+        base = self.service.generator.generate_word_from_term("猫")
+        self.service.register("別語", conlang=base)
+        cat = self.service.register("猫")
+        self.assertNotEqual(cat.conlang, base)
+        self.assertEqual((cat.origin, cat.status), ("synthetic", "canon"))
+
+        store = LanguageStore.create(self.root, "reserved", design={"reserved_forms": ["vorak"]})
+        service = LexiconService(store)
+        self.assertNotEqual(service.register("狼", ["wolf"]).conlang, "vorak")
+
+    def test_synthetic_forms_are_reproducible_across_languages(self) -> None:
+        other = LexiconService(LanguageStore.create(self.root, "other"))
+        self.assertEqual(self.service.register("魔法陣").conlang, other.register("魔法陣").conlang)
+
+    def test_aliases_resolve_to_headword(self) -> None:
+        self.service.register("狼", ["wolf"], aliases=["おおかみ"])
+        self.service.add_alias("狼", "オオカミ")
+        self.assertEqual(self.service.resolve("オオカミ").form, "vorak")
+        self.assertEqual(self.service.find("おおかみ")[0], "狼")
+        with self.assertRaises(ValueError):
+            self.service.register("森", ["forest"], aliases=["おおかみ"]) and self.service.add_alias("森", "おおかみ")
+
+    def test_passthrough(self) -> None:
+        entry = self.service.register("123", passthrough=True)
+        self.assertIsNone(entry.conlang)
+        self.assertEqual(self.service.resolve("123").kind, "passthrough")
+
+    def test_gaps(self) -> None:
+        self.service.register("言葉", ["word"])
+        gap = self.service.set_gap("嘘", "circumlocution", ["曲がる", "言葉"], note="嘘の概念が無い", gloss=["lie"])
+        self.assertEqual((gap.status, gap.conlang, gap.gap.strategy), ("absent", None, "circumlocution"))
+        self.assertEqual(self.service.resolve("嘘").kind, "gap")
+        with self.assertRaisesRegex(ValueError, "already has a word"):
+            self.service.set_gap("言葉", "forbid")
+        with self.assertRaises(ValueError):
+            self.service.set_gap("海", "borrow")  # needs source_language
+        self.service.clear_gap("嘘")
+        self.assertEqual(self.service.resolve("嘘").kind, "unresolved")
+        with self.assertRaises(ValueError):
+            self.service.clear_gap("言葉")
+
+    def test_confirm_reject_by_episode(self) -> None:
+        self.service.register("城", status="provisional", introduced_in="ep01")
+        self.service.register("守", status="provisional", introduced_in="ep01")
+        self.service.register("猫", status="provisional", introduced_in="ep02")
+        self.assertEqual(sorted(self.service.confirm(introduced_in="ep01")), ["城", "守"])
+        self.assertEqual(self.service.entries["城"].status, "canon")
+        self.assertEqual(self.service.reject(introduced_in="ep02"), ["猫"])
+        self.assertNotIn("猫", self.reload().entries)
+        self.assertEqual(self.service.confirm(["城"]), [])  # already canon
+
+    def test_revise_deprecate_lock(self) -> None:
+        self.service.register("狼", ["wolf"])
+        revised = self.service.revise("狼", "vorakh")
+        self.assertEqual((revised.conlang, revised.aliases), ("vorakh", ["vorak"]))
+        self.service.lock("狼")
+        with self.assertRaisesRegex(ValueError, "locked"):
+            self.service.revise("狼", "x")
+        with self.assertRaisesRegex(ValueError, "locked"):
+            self.service.deprecate("狼")
+        self.service.lock("狼", locked=False)
+        self.assertEqual(self.service.deprecate("狼").status, "deprecated")
+        self.assertEqual(self.service.resolve("狼").kind, "unresolved")
+
+    def test_parent_mapping_and_gap_inheritance(self) -> None:
+        self.service.register("狼", ["wolf"])
+        self.service.register("城", status="provisional")
+        self.service.set_gap("海", "untranslatable")
+        child_store = LanguageStore.create(self.root, "old", parent_language_id="default",
+                                           derivation={"phonology_map": [["v", "w"]], "suffix_map": {"ak": "akh"}})
+        child = LexiconService(child_store)
+
+        wolf = child.resolve("狼")
+        self.assertEqual((wolf.kind, wolf.form, wolf.parent_form), ("parent", "worakh", "vorak"))
+        self.assertEqual(child.resolve("城").kind, "unresolved")  # parent provisional is not mapped
+        self.assertEqual(child.resolve("海").kind, "gap")  # parent gap inherited
+
+        child.register("海", ["sea"], conlang="mare")
+        self.assertEqual(child.resolve("海").kind, "word")  # child override wins
+        inherited = child.register_inherited("狼", wolf.form, wolf.parent_form)
+        self.assertEqual((inherited.origin, inherited.status, inherited.etymology["steps"][0]["op"]), ("inherited", "provisional", "map"))
+
+    def test_persist_false_does_not_write(self) -> None:
+        dry = LexiconService(self.store, persist=False)
+        dry.register("狼", ["wolf"])
+        self.assertNotIn("狼", self.reload().entries)
+
+    def test_invalid_registrations(self) -> None:
+        for kwargs in [dict(term=""), dict(term="  "), dict(term="x", conlang="  ")]:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    self.service.register(**kwargs)
+        self.assertEqual(self.reload().entries, {})
+
+    def test_file_format_is_canonical(self) -> None:
+        self.service.register("狼", ["wolf"])
+        data = json.loads(self.store.lexicon_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["language_id"], "default")
+        self.assertEqual(set(data["entries"]["狼"]), set(Entry(conlang="x").to_dict()))
+
+
+if __name__ == "__main__":
+    unittest.main()

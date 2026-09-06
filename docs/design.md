@@ -35,34 +35,37 @@ flowchart LR
 - 決定的処理: CLI 核。照合翻訳、語生成、摩耗、借用、写像、検証、出力、音声
 - 正典化: PR のレビューとマージ。main が正典
 - CI: PR で `lint`、マージで成果物生成と辞書サイト配信
-- 包装: 他エージェント・外部システムからの利用が要る時点で CLI を MCP / Web API で包む。現行の `mcp_adapter.py` / `web_service.py` は互換のため維持する
+- 包装: 他エージェント・外部システムからの利用が要る時点で CLI を MCP / Web API で包む（6 章）
 
 ### 1.2 モジュール
+- `src/autolang/model.py`
+  - 辞書エントリ・語根・欠落・翻訳履歴のデータ型。lexicon.json の読み書き（平坦な旧形式の読み込みを含む）
+- `src/autolang/store.py`
+  - 言語ディレクトリの入出力（language.json / lexicon.json / roots.json / designs / translations）、ファイルロック、言語全体の入出力
+- `src/autolang/design.py`
+  - 言語設計の既定値・正規化・検証、意味場表、文法要点
 - `src/autolang/dcg.py`
-  - 辞書永続化、語生成、派生語生成、意味翻訳、統語（語順・マーカー）、候補生成
+  - 決定的な語生成（グロス・見出し語・複合・派生）、`RuleSet` の設計からの構築、統語（語順・マーカー）
+- `src/autolang/lexicon.py`
+  - 登録方針（一意性・予約語形・別名・状態）、欠落の登録と解除、語の解決順（透過→欠落→辞書→親写像）、確定・却下・改訂・廃止・凍結
 - `src/autolang/etymology.py`
-  - 語根と意味場の管理、語族派生、音象徴に従う新語根の合成、固有名詞の命名、摩耗、借用適応、語源の記録と説明文
+  - 語根と意味場の管理、語族派生、音象徴に従う新語根の合成、固有名詞の命名、摩耗、借用適応、語源の説明文
 - `src/autolang/pipeline.py`
-  - 自然言語入力の語句抽出、透過語・欠落概念・辞書・親言語・補完の順での語解決、訳文生成、翻訳履歴への記録
-  - 照合翻訳（`--dictionary-only`）は未解決語を列挙して止まる
+  - 字種分割による語句抽出、複数文の翻訳、欠落方針の適用、翻訳履歴の記録と再翻訳
 - `src/autolang/lint.py`
-  - スキーマ、一意性、凍結語の不変（base との差分）、欠落の非補完、透過語、状態遷移、main の `provisional`、翻訳履歴の再翻訳一致
-- `src/autolang/ai_client.py`
-  - CLI 単体や CI から LLM を使うときの OpenAI 互換クライアント（語句抽出、意味場分類、由来案、欠落候補と迂言案）。Skills 実行時は Claude が担うため使わない
-- `src/autolang/design_support.py`
-  - 設計案の正規化・検証・適用、プレビュー、派生規則の正規化、fallback 設計
-- `src/autolang/speech.py`
-  - 音節分割と発音ガイド、wav生成、外部TTS接続
+  - 3.11 の検証
 - `src/autolang/export.py`
-  - CSV/TSVエクスポート（列・並び順・状態フィルタ）、語源ノート、語族一覧、欠落一覧、一括登録の入力解析、言語全体の入出力、辞書サイトの静的生成
-- `src/autolang/cli.py`
-  - 全サブコマンドの入口。入出力は JSON
-- `src/autolang/mcp_adapter.py` / `src/autolang/web_service.py`
-  - 包装層。CLI と同じ操作を MCP ツール / HTTP で公開する。現行の 10 ツールと API は互換維持
-- `src/autolang/worker.py`
-  - 外部 API 接続設定。接続先とキー変数名は運用者が環境変数で許可した値のみ採用する
+  - CSV/TSV/JSON エクスポート（列・並び順・状態）、語源ノート、欠落一覧、一括登録
+- `src/autolang/speech.py`
+  - 音韻表現、wav 生成、外部 TTS 接続と検証
+- `src/autolang/ai_client.py`
+  - CLI 単体や CI から LLM を使うときの OpenAI 互換クライアント。Skills 実行時は Claude が担うため使わない
+- `src/autolang/design_support.py`
+  - 設計案の提案・改訂・見直しの OpenAI 互換経路とルールベース fallback
 - `src/autolang/jsonutil.py`
   - LLM 応答 JSON の抽出（コードフェンス除去）
+- `src/autolang/cli.py`
+  - 全サブコマンドの入口。入出力は JSON。契約は `specs/cli.json`
 - `.claude/skills/conlang-*/SKILL.md`
   - Skills の手順書（1.5）
 - `.github/workflows/`
@@ -421,10 +424,9 @@ flowchart LR
 - 包装層は 1 リクエスト 1 行の JSON ログ
 
 ## 6. 包装契約（方式C）
-- MCP: `specs/mcp_tools.json` を正とする。ツール名は CLI サブコマンドに対応させ、引数は `language_id` を含む同じ JSON。現行の 10 ツールは互換のため維持
-- Web API: `specs/openapi.yaml` を正とする。エンドポイントは CLI サブコマンドに対応。現行の API と UI は互換のため維持
-- 包装層は CLI 核を呼ぶだけで、独自の状態を持たない
-- 契約テスト（`tests/test_specs.py`）は、CLI の JSON 入出力と `specs/` の一致、および包装層が CLI と同じ結果を返すことを検証する
+- CLI の契約は `specs/cli.json`（コマンド・引数・出力キー・エントリ構造）。`tests/test_cli.py` が全コマンドを実行して一致を検証する
+- 包装（MCP サーバ / Web API）が必要になった時点で、`specs/cli.json` から 1 コマンド 1 ツール／1 エンドポイントの契約を導出する。包装層は CLI 核を呼ぶだけで、独自の状態を持たない
+- 包装層のテストは、同じ入力に対して CLI と同じ JSON を返すことを検証する
 
 ## 7. 障害時挙動
 - LLM 不使用・失敗時: 既登録語の照合翻訳、検証、エクスポート、ローカル音声は動く。補完はルールベースへ、意味場分類・由来案・語源説明文・欠落候補・迂言案は組み込み表とテンプレートへ落ちる

@@ -4,3 +4,6 @@ __pycache__/
 # per-language file locks written by the CLI
 dictionary/**/.*.lock
 *.tmp
+
+# speech output written by `dcg speak --out` (default speech.wav)
+*.wav

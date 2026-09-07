@@ -328,11 +328,19 @@ def _audio_index(
     return out
 
 
-def _part_form(service: LexiconService, engine: EtymologyEngine, part: str) -> str:
+def _part_form(
+    service: LexiconService,
+    engine: EtymologyEngine,
+    part: str,
+    *,
+    register: bool = False,
+    introduced_in: str = "",
+) -> str:
     """命名の構成語を語形に解決する（docs/design.md 3.8-2）。
 
-    見出し語 → グロス（既存語形）→ 決定的生成の順。欠落概念はエラーにして、
-    迂言の語で組み立て直せるようにする。
+    見出し語 → グロス（既存語形）→ 3.3 の生成の順。欠落概念はエラーにして、
+    迂言の語で組み立て直せるようにする。`register` のときは未登録の構成語を
+    `provisional` で補完する（3.8-2「構成語が未登録なら先に補完する」）。
     """
     found = service.find(part)
     if found is not None:
@@ -341,7 +349,10 @@ def _part_form(service: LexiconService, engine: EtymologyEngine, part: str) -> s
             raise CliError(f"absent concept cannot be a name part: {headword}")
         if entry.conlang:
             return entry.conlang
-    return engine.form_for_gloss(part)
+    if not register:
+        return engine.form_for_gloss(part)
+    entry = service.register(part, [part], status="provisional", introduced_in=introduced_in)
+    return entry.conlang or engine.form_for_gloss(part)
 
 
 def _register_candidate(
@@ -552,7 +563,13 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             parts = _split(args.parts)
             if not parts:
                 raise CliError("coin-name needs --parts")
-            forms = [_part_form(service, engine, part) for part in parts]
+            # 3.8-2: 登録するときは未登録の構成語を先に provisional で補完する。
+            forms = [
+                _part_form(service, engine, part, register=args.register, introduced_in=args.introduced_in)
+                for part in parts
+            ]
+            if args.register:
+                engine = service_engine(service)  # 補完した構成語も一意性の対象にする
             patterns = [str(x) for x in ((service.design.get("name_patterns") or {}).get(args.kind) or [])]
             pattern = args.pattern.strip() or (patterns[0] if patterns else "descriptive")
             candidates = []

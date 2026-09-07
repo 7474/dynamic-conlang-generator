@@ -283,6 +283,18 @@ class TestCliWordCraft(CliCase):
         self.assertEqual(entry["note"], "灰の森")
         self.assertEqual(self.dcg("search", "灰森")["results"][0]["conlang"], entry["conlang"])
 
+        # 3.8-2: 未登録の構成語は provisional で補完され、語源から辿れる
+        for part, form in zip(result["gloss"], result["parts"]):
+            found = self.dcg("search", part)["results"]
+            self.assertEqual([row["conlang"] for row in found if row["term"] == part], [form], part)
+            self.assertEqual([row["status"] for row in found if row["term"] == part], ["provisional"], part)
+        self.assertIn(result["parts"][1], entry["etymology"]["steps"][0]["form"])
+
+    def test_coin_name_without_register_writes_nothing(self) -> None:
+        before = self.dcg("search", "")["count"]
+        self.dcg("coin-name", "person", "--parts", "iron;friend", "--origin", "鉄の友")
+        self.assertEqual(self.dcg("search", "")["count"], before, "--register なしで辞書が変わった")
+
     def test_wear_follows_the_design_levels(self) -> None:
         worn = self.dcg("wear", "vorakan", "--level", "2")
         self.assertEqual(worn["worn"], "vokan")

@@ -190,8 +190,12 @@ def lint_language(
             entry = entries.get(index.get(used, used))
             if entry is not None and entry.status == "absent" and entry.conlang:
                 report.error("gap", f"translation {record.id} renders absent concept {used!r} as a word", used)
+        # 透過語と欠落概念も既登録で決定的に訳せるので、再翻訳一致の検査対象に入れる
+        # （FR-10「既登録語だけの訳文が再翻訳で一致すること」）。除くと、透過語や欠落を
+        # 含む訳文が検査から漏れる。借用方針の欠落は照合翻訳で未解決になるので、
+        # 下の `again.unresolved` で自然に飛ばされる。
         resolvable = all(
-            (e := entries.get(index.get(u, u))) is not None and e.status == "canon" and not e.passthrough
+            (e := entries.get(index.get(u, u))) is not None and e.status in ("canon", "absent")
             for u in record.used_terms
         )
         if not record.used_terms or not resolvable:

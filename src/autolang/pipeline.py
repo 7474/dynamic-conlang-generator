@@ -103,10 +103,53 @@ class RuleBasedTextResolver:
 
         return ResolvedText(semantics=semantics, required_terms=required_terms, ordered_terms=ordered_terms)
 
+    def _mixed_surfaces(self) -> list[str]:
+        """字種をまたぐ既登録見出し語（送り仮名つきの「呪い」など）。
+
+        内容語は字種の連続で切るので、漢字とひらがなにまたがる見出し語は run 単位の
+        照合では決して当たらない。欠落概念（`absent`）がこれに当たると、方針が適用され
+        ずに漢字部分だけが新語として補完されてしまう（docs/design.md 3.1-2、FR-12）。
+        """
+        out = {
+            term
+            for term in self.known_terms
+            if term and len(term) >= 2
+            and not _CONTENT_RUN.fullmatch(term)
+            and not _HIRAGANA_RUN.fullmatch(term)
+        }
+        return sorted(out, key=len, reverse=True)
+
+    def _scan_mixed(self, text: str) -> list[tuple[str, str | None]]:
+        """字種をまたぐ見出し語で原文を切り分ける。戻りは (未処理の断片, 見出し語)。"""
+        surfaces = self._mixed_surfaces()
+        if not surfaces:
+            return [(text, None)]
+        out: list[tuple[str, str | None]] = []
+        buffer = ""
+        index = 0
+        while index < len(text):
+            matched = next((s for s in surfaces if text.startswith(s, index)), None)
+            if matched is None:
+                buffer += text[index]
+                index += 1
+                continue
+            if buffer:
+                out.append((buffer, None))
+                buffer = ""
+            out.append(("", matched))
+            index += len(matched)
+        if buffer:
+            out.append((buffer, None))
+        return out
+
     def _segment(self, text: str) -> list[tuple[str, list[str] | None]]:
         chunks: list[tuple[str, list[str] | None]] = []
-        for run in _CONTENT_RUN.findall(text):
-            chunks.extend(self._split_run(run))
+        for piece, term in self._scan_mixed(text):
+            if term is not None:
+                chunks.append((term, None))
+                continue
+            for run in _CONTENT_RUN.findall(piece):
+                chunks.extend(self._split_run(run))
         if chunks:
             return chunks
 

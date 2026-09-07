@@ -57,9 +57,17 @@ jobs:
                   print("  - errors by check: " + ", ".join(f"`{k}`={v}" for k, v in sorted(err_by_check.items())))
               if warn_by_check:
                   print("  - warnings by check: " + ", ".join(f"`{k}`={v}" for k, v in sorted(warn_by_check.items())))
-              for e in r["errors"][:20]:
-                  print(f"  - error `{e['check']}`: {e['message']}")
-              for w in r["warnings"][:20]:
-                  print(f"  - warning `{w['check']}`: {w['message']}")
+          # 見出し語・訳文本文は要約に出さない（docs/design.md 5 章、NFR-06）。
+          # メッセージ本文はこれらを含むので、検査ごとの件数だけを載せ、
+          # 詳細は lint.json のアーティファクトで見る。
+          print("")
+          print("検査ごとの件数のみ。対象語と訳文は `lint.json` アーティファクトを見ること（NFR-06）。")
           PY
           fi
+      - name: Upload lint report
+        if: always() && hashFiles('lint.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: lint.json
+          retention-days: 14

@@ -34,7 +34,7 @@ from src.autolang.export import IMPORT_COLUMNS, import_entries, parse_import
 from src.autolang.lexicon import LexiconService
 from src.autolang.lint import lint_language
 from src.autolang.model import Entry, alias_index
-from src.autolang.pipeline import Translator, retranslate_records
+from src.autolang.pipeline import GapForbiddenError, Translator, retranslate_records
 from src.autolang.speech import is_wav, syllabify
 from src.autolang.store import LanguageStore
 
@@ -64,13 +64,32 @@ def sample_gaps() -> list[dict[str, Any]]:
     return json.loads((SAMPLES / "gaps.json").read_text(encoding="utf-8"))
 
 
+def forbidden_terms() -> list[str]:
+    """方針が `forbid` の欠落見出し語（docs/design.md 3.10）。"""
+    return [str(gap["term"]) for gap in sample_gaps() if gap.get("strategy") == "forbid"]
+
+
+def split_lines(lines: list[str]) -> tuple[list[str], list[str]]:
+    """台詞を「翻訳できる文」と「禁止概念を含む文」に分ける。
+
+    `forbid` の欠落を含む要求は全体がエラーになる（docs/design.md 3.10、7）ので、
+    一括翻訳には掛けられない。禁止の発火は専用のテストで確かめる。
+    """
+    banned = forbidden_terms()
+    allowed = [line for line in lines if not any(term in line for term in banned)]
+    refused = [line for line in lines if any(term in line for term in banned)]
+    return allowed, refused
+
+
 def build_sample_language(root: Path) -> dict[str, Any]:
     """samples/ から言語を 1 つ組み立てる（UC-01 → UC-02 → UC-19 → UC-03）。
 
     1. `samples/design.json` を設計として言語 `sample` を作る
     2. `samples/basic_terms.csv` を `import` して canon 登録する
     3. `samples/gaps.json` の欠落を `set_gap` で登録する
-    4. `samples/lines.txt` の全行を 1 要求で翻訳し、`provisional` を confirm する
+    4. `samples/lines.txt` のうち禁止概念を含まない行を 1 要求で翻訳し、`provisional` を
+       confirm する。禁止（`forbid`）を含む行は要求全体がエラーになる（docs/design.md 3.10）
+       ので一括翻訳から外し、`refused` として返す
 
     `root` には辞書ルート（まだ存在しないディレクトリ）を渡す。戻り値は各段階の結果。
     """
@@ -91,7 +110,8 @@ def build_sample_language(root: Path) -> dict[str, Any]:
         )
 
     lines = sample_lines()
-    translated = Translator(service).translate(lines, introduced_in=EPISODE)
+    allowed, refused = split_lines(lines)
+    translated = Translator(service).translate(allowed, introduced_in=EPISODE)
     confirmed = service.confirm(introduced_in=EPISODE)
     return {
         "root": root,
@@ -99,6 +119,8 @@ def build_sample_language(root: Path) -> dict[str, Any]:
         "rows": rows,
         "imported": imported,
         "lines": lines,
+        "allowed": allowed,
+        "refused": refused,
         "translated": translated,
         "confirmed": confirmed,
     }
@@ -223,9 +245,9 @@ class TestSampleData(SampleCorpusCase):
         self.assertEqual(failures, [], "basic_terms.csv の一括登録に失敗した行がある")
         translated = self.built["translated"]
         self.assertEqual(translated["unresolved"], [])
-        self.assertEqual(len(translated["sentences"]), len(self.built["lines"]))
+        self.assertEqual(len(translated["sentences"]), len(self.built["allowed"]))
         self.assertTrue(translated["added_terms"], "1 周目で 1 語も補完されていない")
-        self.assertEqual(len(translated["recorded"]), len(self.built["lines"]), "翻訳履歴が全文ぶん残っていない")
+        self.assertEqual(len(translated["recorded"]), len(self.built["allowed"]), "翻訳履歴が全文ぶん残っていない")
         self.assertTrue(self.built["confirmed"], "確定できる仮登録が無い")
 
 
@@ -237,7 +259,7 @@ class TestQualityCriteria(SampleCorpusCase):
         root = self.copied_root()
         service = LexiconService(self.store(root))
         before = set(service.entries)
-        again = Translator(service).translate(sample_lines(), introduced_in=EPISODE, record=False)
+        again = Translator(service).translate(self.built["allowed"], introduced_in=EPISODE, record=False)
 
         self.assertEqual(again["added_terms"], [], "2 周目で新語が登録された")
         self.assertEqual(again["unresolved"], [])
@@ -262,7 +284,7 @@ class TestQualityCriteria(SampleCorpusCase):
 
     def test_criterion_3_dictionary_only_retranslation_is_stable(self) -> None:
         """基準 3: 既登録語だけの訳文の再翻訳が 2 回の実行で一致（FR-10、NFR-02、UC-11）。"""
-        lines = sample_lines()
+        lines = self.built["allowed"]
         first = Translator(self.service()).translate(lines, dictionary_only=True, record=False)
         second = Translator(self.service()).translate(lines, dictionary_only=True, record=False)
         self.assertEqual(first["unresolved"], [], "照合翻訳だけで訳せない語が残っている")
@@ -291,7 +313,9 @@ class TestQualityCriteria(SampleCorpusCase):
         with patch.dict(os.environ, NO_LLM_ENV, clear=False):
             self.assertEqual(os.environ["OPENAI_API_KEY"], "", "この検証は API キーを空にして行う")
 
-            translated = dcg("translate", "--dictionary-only", "--no-record", "--file", str(SAMPLES / "lines.txt"))
+            allowed_file = scratch / "allowed.txt"
+            allowed_file.write_text("\n".join(self.built["allowed"]) + "\n", encoding="utf-8")
+            translated = dcg("translate", "--dictionary-only", "--no-record", "--file", str(allowed_file))
             self.assertEqual(translated["unresolved"], [])
             self.assertEqual(translated["mode_used"], "dictionary")
 
@@ -324,7 +348,7 @@ class TestQualityCriteria(SampleCorpusCase):
         self.assertEqual(restored.export_bundle(), bundle, "言語バンドルの往復で内容が変わった")
 
         # 復元先でも同じ訳文になること（NFR-02）
-        lines = sample_lines()
+        lines = self.built["allowed"]
         here = Translator(self.service()).translate(lines, dictionary_only=True, record=False)
         there = Translator(LexiconService(restored, persist=False)).translate(lines, dictionary_only=True, record=False)
         self.assertEqual([s["translation"] for s in there["sentences"]],
@@ -380,12 +404,38 @@ class TestQualityCriteria(SampleCorpusCase):
         self.assertTrue(applied["嘘"]["rendered"], "迂言の訳語が空")
         self.assertEqual(applied["海"]["rendered"], service.design["gap_marker"], "空所は欠落マーカーで出す")
 
+    def test_criterion_7_forbidden_concepts_refuse_the_whole_request(self) -> None:
+        """基準 7 続き: `forbid` の欠落を含む台詞は要求全体がエラーになる（FR-12、UC-19）。
+
+        送り仮名つきの見出し語（呪い）でも発火すること。`dry_run` では成功として
+        `gaps` に列挙され、いずれの経路でも辞書は 1 語も増えない（docs/design.md 3.10、7）。
+        """
+        banned = forbidden_terms()
+        self.assertTrue(banned, "samples/gaps.json に forbid の欠落が無い")
+        refused = self.built["refused"]
+        self.assertTrue(refused, f"samples/lines.txt に {banned} を含む台詞が無い")
+
+        root = self.copied_root()
+        before = set(LexiconService(self.store(root), persist=False).entries)
+
+        with self.assertRaises(GapForbiddenError) as caught:
+            Translator(LexiconService(self.store(root))).translate(refused, introduced_in=EPISODE)
+        self.assertEqual({gap["term"] for gap in caught.exception.gaps}, set(banned))
+        self.assertEqual(set(LexiconService(self.store(root), persist=False).entries), before,
+                         "禁止概念を含む要求で辞書が書き換わった")
+        self.assertEqual([r.source_text for r in self.store(root).iter_translations()
+                          if r.source_text in refused], [], "禁止された訳文が履歴に残った")
+
+        dry = Translator(LexiconService(self.store(root), persist=False)).translate(refused, dry_run=True)
+        self.assertEqual({gap["term"] for gap in dry["gaps"] if gap["strategy"] == "forbid"}, set(banned))
+        self.assertEqual(set(LexiconService(self.store(root), persist=False).entries), before)
+
     def test_criterion_8_lint_passes_after_confirming(self) -> None:
         """基準 8: 確定済みの状態で検証器がエラー 0（FR-07、UC-03）。
 
-        `lint` の再翻訳一致検査は「使った語が全て canon かつ透過語でない」履歴だけを見る
-        ので、透過語・欠落概念を含む文はその数に入らない（全 38 文の一致は基準 3 の
-        `retranslate_records` で確かめている）。ここではその対象を全て検査したことを見る。
+        `lint` の再翻訳一致検査は「使った語が全て canon か `absent`」の履歴を見る。
+        透過語も欠落概念も既登録で決定的に訳せるので対象に入る（FR-10）。ここでは
+        その対象を 1 件も取りこぼしていないことを見る。
         """
         service = self.service()
         report = lint_language(self.store())
@@ -399,7 +449,7 @@ class TestQualityCriteria(SampleCorpusCase):
             record for record in self.store().iter_translations()
             if record.used_terms and all(
                 (entry := service.entries.get(index.get(used, used))) is not None
-                and entry.status == "canon" and not entry.passthrough
+                and entry.status in ("canon", "absent")
                 for used in record.used_terms
             )
         ]

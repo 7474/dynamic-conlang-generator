@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import os
 import tempfile
 import unittest
@@ -220,6 +221,35 @@ class TestCliWordCraft(CliCase):
         # 語根は語の登録と同じ書き込みで残る（docs/design.md 7）
         self.assertIn(entry["etymology"]["root"], [f["root"] for f in self.dcg("families")["families"]])
 
+    def test_propose_and_register_agree_at_every_wear_level(self) -> None:
+        """摩耗は 3.3-6 の手順なので `propose` の候補にも掛かること（FR-02、UC-04）。
+
+        `propose --register` は Skills の主要な登録経路なので、同じ入力に対して
+        `register` と同じ語形にならなければ摩耗規則が事実上無効になる。
+        """
+        design = {"wear_rules": {"levels": {"proper": 2, "basic": 1, "default": 0}}}
+        path = self.work / "wear.json"
+        path.write_text(json.dumps(design), encoding="utf-8")
+        self.dcg("apply-design", str(path))
+
+        # まず何も登録せずに 3 段階を出す（登録すると次の段階が衝突して 1 段階戻る）
+        candidates = {
+            kind: self.dcg("propose", "犬", "dog", "--n", "1", "--word-kind", kind)["candidates"][0]
+            for kind in ("default", "basic", "proper")
+        }
+        for kind in ("basic", "proper"):
+            steps = [step["op"] for step in candidates[kind]["etymology"]["steps"]]
+            self.assertIn("wear", steps, f"{kind} の候補に摩耗の段階が残っていない")
+        self.assertLess(len(candidates["proper"]["form"]), len(candidates["default"]["form"]),
+                        "摩耗度を上げても短くならない")
+
+        # 同じ辞書状態なら propose の候補と register の語形が一致すること
+        for kind in ("default", "basic", "proper"):
+            term = f"犬-{kind}"
+            expected = self.dcg("propose", term, "dog", "--n", "1", "--word-kind", kind)["candidates"][0]["form"]
+            entry = self.dcg("register", term, "dog", "--word-kind", kind)["entry"]
+            self.assertEqual(entry["conlang"], expected, f"{kind} で propose と register が食い違う")
+
     def test_propose_method_limits_the_generation_path(self) -> None:
         compound = self.dcg("propose", "竜騎士", "dragon", "knight", "--method", "compound", "--n", "1")
         self.assertEqual(compound["candidates"][0]["form"], "Vrax-kenor")
@@ -433,6 +463,39 @@ class TestCliLanguageWork(CliCase):
         every = self.dcg("site", "--out", str(self.work / "all"), "--all-languages")
         self.assertTrue((self.work / "all" / "old" / "index.html").exists())
         self.assertGreater(len(every["files"]), len(result["files"]))
+
+    def test_site_links_audio_that_lives_under_the_output(self) -> None:
+        """CI が作った wav を訳文ページから再生できること（docs/design.md 3.5-5、FR-05）。"""
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+        self.dcg("translate", "狼を見た", "--introduced-in", "ep01")
+        self.dcg("confirm", "--introduced-in", "ep01")
+
+        out = self.work / "site"
+        speech = out / "default" / "speech"
+        speech.mkdir(parents=True)
+        self.dcg("speech", "vorak", "--engine", "local", "--out", str(speech / "tr-000001.wav"))
+
+        # 音声を渡さなければ再生要素は出ない
+        bare = self.dcg("site", "--out", str(out))
+        self.assertEqual(bare["audio"], 0)
+        self.assertNotIn("<audio", (out / "default" / "translations.html").read_text(encoding="utf-8"))
+
+        result = self.dcg("site", "--out", str(out), "--audio-dir", str(out))
+        self.assertEqual(result["audio"], 1)
+        page = (out / "default" / "translations.html").read_text(encoding="utf-8")
+        sources = re.findall(r'<audio[^>]*src="([^"]+)"', page)
+        self.assertEqual(sources, ["speech/tr-000001.wav"])
+        # ページからの相対パスとして実際に辿れること（Pages で再生できる形）
+        self.assertTrue((out / "default" / sources[0]).exists())
+
+        # 出力先の外の音声は配信されないので拒否する
+        outside = self.work / "elsewhere"
+        outside.mkdir()
+        error = self.dcg("site", "--out", str(out), "--audio-dir", str(outside), expect=1)
+        self.assertIn("must live under", error["error"])
+        missing = self.dcg("site", "--out", str(out), "--audio-dir", str(self.work / "nope"), expect=1)
+        self.assertIn("does not exist", missing["error"])
 
 
 if __name__ == "__main__":

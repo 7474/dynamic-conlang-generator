@@ -100,7 +100,8 @@
         "--introduced-in",
         "--note",
         "--alias",
-        "--passthrough"
+        "--passthrough",
+        "--word-kind"
       ],
       "output_keys": [
         "term",
@@ -239,7 +240,8 @@
         "file",
         "--format",
         "--dry-run",
-        "--status"
+        "--status",
+        "--word-kind"
       ],
       "output_keys": [
         "dry_run",
@@ -362,7 +364,8 @@
         "--method",
         "--register",
         "--status",
-        "--introduced-in"
+        "--introduced-in",
+        "--word-kind"
       ],
       "output_keys": [
         "term",
@@ -565,11 +568,13 @@
       "name": "site",
       "args": [
         "--out",
-        "--all-languages"
+        "--all-languages",
+        "--audio-dir"
       ],
       "output_keys": [
         "out",
-        "files"
+        "files",
+        "audio"
       ],
       "writes": false
     }

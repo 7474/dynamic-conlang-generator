@@ -16,7 +16,7 @@ from typing import Any
 from .design import default_design, grammar_summary, normalize_design
 from .dcg import WordGenerator
 from .design_support import ConlangDesignSupport, apply_review, preview as preview_samples
-from .etymology import Candidate, EtymologyEngine, families_list, service_engine
+from .etymology import WORD_KINDS, Candidate, EtymologyEngine, families_list, service_engine
 from .export import export_table, gaps_list, import_entries, parse_import
 from .lexicon import LexiconService
 from .lint import lint_language
@@ -83,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", default="")
     p.add_argument("--alias", action="append", default=[])
     p.add_argument("--passthrough", action="store_true")
+    p.add_argument("--word-kind", default="default", choices=list(WORD_KINDS),
+                   help="Wear level to apply (docs/design.md 3.3-6)")
 
     for name, help_text in (("confirm", "provisional -> canon"), ("reject", "delete provisional entries")):
         p = sub.add_parser(name, help=help_text)
@@ -131,6 +133,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", default=None, choices=["csv", "tsv", "json"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--status", default="canon", choices=["canon", "provisional"])
+    p.add_argument("--word-kind", default="default", choices=list(WORD_KINDS),
+                   help="Wear level to apply (docs/design.md 3.3-6)")
 
     p = sub.add_parser("export-language", help="Write the whole language as one JSON")
     p.add_argument("--out", default=None)
@@ -175,6 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--register", action="store_true", help="Register the first candidate")
     p.add_argument("--status", default="canon", choices=["canon", "provisional"])
     p.add_argument("--introduced-in", default="")
+    p.add_argument("--word-kind", default="default", choices=list(WORD_KINDS),
+                   help="Wear level to apply (docs/design.md 3.3-6)")
 
     p = sub.add_parser("coin-name", help="Coin proper-noun candidates")
     p.add_argument("kind", choices=list(NAME_KINDS))
@@ -252,6 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("site", help="Build the static dictionary site")
     p.add_argument("--out", default="site")
     p.add_argument("--all-languages", action="store_true")
+    p.add_argument("--audio-dir", default=None,
+                   help="Directory of <translation id>.wav files to link from the translations page")
 
     return parser
 
@@ -285,6 +293,38 @@ def _pairs(value: str) -> list[list[str]]:
         if not old.strip():
             raise CliError(f"expected 'old>new': {item}")
         out.append([old.strip(), new.strip()])
+    return out
+
+
+def _audio_index(
+    services: list[LexiconService], audio_dir: Path | None, out_dir: Path
+) -> dict[str, str]:
+    """訳文 ID → 訳文ページからの相対パス（docs/design.md 3.5-5、FR-05）。
+
+    `audio_dir` 以下（入れ子も見る）の `<訳文 ID>.wav` を、その訳文の行に結び付ける。
+    訳文 ID は言語ごとの連番なので、複数言語のときは経路に `language_id` を含む
+    ファイルを優先する。パスは `<out>/<language_id>/translations.html` から辿れる形。
+    サイトの外にあるファイルは配信されないので、出力先の下に無いディレクトリは拒否する。
+    """
+    if audio_dir is None:
+        return {}
+    audio_dir = Path(audio_dir)
+    if not audio_dir.is_dir():
+        raise CliError(f"audio directory does not exist: {audio_dir}")
+    try:
+        audio_dir.resolve().relative_to(out_dir.resolve())
+    except ValueError as exc:
+        raise CliError(f"--audio-dir must live under --out ({out_dir}) to be published") from exc
+
+    found = sorted(audio_dir.rglob("*.wav"))
+    out: dict[str, str] = {}
+    for service in services:
+        page_dir = (out_dir / service.language_id).resolve()
+        known = {record.id for record in service.store.iter_translations()}
+        matches = [path for path in found if path.stem in known]
+        owned = [path for path in matches if service.language_id in path.parts]
+        for path in owned or (matches if len(services) == 1 else []):
+            out.setdefault(path.stem, os.path.relpath(path.resolve(), page_dir).replace(os.sep, "/"))
     return out
 
 
@@ -473,8 +513,10 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "site":
         languages = LanguageStore.list_languages(root) if args.all_languages else [store.language_id]
         services = [LexiconService(LanguageStore(root, language), persist=False) for language in languages]
-        files = build_site(services, Path(args.out))
-        return {"out": args.out, "languages": [s.language_id for s in services], "files": [str(f) for f in files]}
+        audio = _audio_index(services, Path(args.audio_dir) if args.audio_dir else None, Path(args.out))
+        files = build_site(services, Path(args.out), audio=audio)
+        return {"out": args.out, "languages": [s.language_id for s in services], "files": [str(f) for f in files],
+                "audio": len(audio)}
 
     if args.command == "export-language":
         bundle = store.export_bundle()
@@ -492,7 +534,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             gloss = list(args.gloss)
             field = engine.field_for(gloss or args.term, args.field)
             methods = PROPOSE_METHODS if args.method == "all" else (args.method,)
-            candidates = engine.propose(gloss, term=args.term, field=field, pos=args.pos, n=args.n, methods=methods)
+            candidates = engine.propose(gloss, term=args.term, field=field, pos=args.pos, n=args.n,
+                                        methods=methods, word_kind=args.word_kind)
             payload: dict[str, Any] = {"term": args.term, "field": field,
                                        "candidates": [c.to_dict() for c in candidates], "registered": None}
             if args.register:
@@ -577,7 +620,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "register":
         entry = service.register(args.term, args.gloss or None, args.conlang, pos=args.pos, field=args.field,
                                  status=args.status, introduced_in=args.introduced_in, note=args.note,
-                                 aliases=args.alias, passthrough=args.passthrough)
+                                 aliases=args.alias, passthrough=args.passthrough, word_kind=args.word_kind)
         return {"term": args.term, "entry": entry.to_dict()}
 
     if args.command == "confirm":
@@ -619,7 +662,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         path = Path(args.file)
         fmt = args.format or {".json": "json", ".tsv": "tsv"}.get(path.suffix.lower(), "csv")
         rows = parse_import(path.read_text(encoding="utf-8"), fmt)
-        results = import_entries(service, rows, dry_run=args.dry_run, status=args.status)
+        results = import_entries(service, rows, dry_run=args.dry_run, status=args.status,
+                                 word_kind=args.word_kind)
         summary = {key: sum(1 for r in results if r["result"] == key) for key in ("registered", "skipped", "error")}
         return {"dry_run": args.dry_run, "summary": summary, "results": results}
 

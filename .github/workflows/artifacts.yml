@@ -104,7 +104,7 @@ jobs:
           DCG_TTS_MODEL: ${{ vars.DCG_TTS_MODEL }}
           DCG_TTS_VOICE: ${{ vars.DCG_TTS_VOICE }}
         run: |
-          mkdir -p artifacts/speech
+          mkdir -p artifacts/speech _site
           if [ -n "$DCG_TTS_API_KEY" ]; then
             export DCG_TTS_API_KEY_ENV=DCG_TTS_API_KEY
             ENGINE=auto
@@ -153,7 +153,8 @@ jobs:
               if key in seen:
                   continue
               seen.add(key)
-              out_dir = f"artifacts/speech/{lang}"
+              # サイトの中に直接書く。_site の外に置くと Pages から再生できない。
+              out_dir = f"_site/{lang}/speech"
               os.makedirs(out_dir, exist_ok=True)
               subprocess.run(
                   [sys.executable, "-m", "src.autolang.cli", "--language", lang,
@@ -164,11 +165,19 @@ jobs:
 
           print(f"synthesized speech files={count}")
           PY
+          # エクスポートの成果物にも同じ wav を残す
+          if [ -d _site ]; then
+            find _site -name "*.wav" -print0 | while IFS= read -r -d "" f; do
+              rel="${f#_site/}"
+              mkdir -p "artifacts/speech/$(dirname "$rel")"
+              cp "$f" "artifacts/speech/$rel"
+            done
+          fi
 
       - name: Build dictionary site
         run: |
           mkdir -p _site
-          python -m src.autolang.cli site --all-languages --out _site | tee site.json
+          python -m src.autolang.cli site --all-languages --out _site --audio-dir _site | tee site.json
 
       - name: Summary
         if: always()

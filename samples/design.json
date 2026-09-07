@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "model_language": "custom-agglutinative",
+  "phonology_replacements": [["th", "z"], ["w", "v"]],
+  "syllable": {
+    "onsets": ["v", "k", "m", "s", "r", "l", "n", "t", "d", "g"],
+    "nuclei": ["a", "e", "i", "o", "u"],
+    "codas": ["", "n", "r", "k", "s"]
+  },
+  "phoneme_constraints": {"required": ["k", "r"], "forbidden": ["f", "h"]},
+  "reserved_forms": ["Vrenna", "Kaeloth"],
+  "derivational_suffixes": {"clan": "in", "trait": "is", "people": "or", "child": "el"},
+  "syntax": {"word_order": "SOV", "past": "na", "negation": "ne", "question": "ka", "plural": "-i"},
+  "naming_policy": {"compound_separator": "-"},
+  "semantic_fields": {
+    "beast": {
+      "glosses": ["wolf", "dog", "fox", "bear", "animal", "beast", "horse"],
+      "affixes": {"large": "ak", "small": "ik", "tame": "el", "wild": "or"}
+    },
+    "nature": {
+      "glosses": ["forest", "tree", "river", "mountain", "stone", "sky", "sun", "moon", "fire", "water", "wind", "earth", "village", "ash"],
+      "affixes": {"place": "an", "great": "ar", "little": "il"}
+    },
+    "sacred": {
+      "glosses": ["god", "temple", "prayer", "holy", "spirit", "soul", "blessing", "curse"],
+      "affixes": {"place": "an", "person": "or", "act": "ta"}
+    },
+    "war": {
+      "glosses": ["sword", "shield", "knight", "dragon", "battle", "army", "general", "blood", "enemy", "victory"],
+      "affixes": {"tool": "or", "act": "ta", "person": "en"}
+    },
+    "person": {
+      "glosses": ["man", "woman", "child", "king", "queen", "friend", "mother", "father", "villager", "smith", "people", "lord"],
+      "affixes": {"female": "ia", "male": "os", "young": "el", "elder": "un"}
+    },
+    "speech": {
+      "glosses": ["word", "speak", "say", "name", "song", "story", "truth", "lie", "promise", "crooked"],
+      "affixes": {"act": "ta", "thing": "um", "person": "or"}
+    }
+  },
+  "sound_symbolism": {
+    "beast": {"onsets": {"v": 3, "r": 2, "g": 2, "k": 1}, "nuclei": {"o": 2, "a": 2, "u": 1}},
+    "nature": {"onsets": {"s": 3, "l": 2, "n": 2, "m": 1}, "nuclei": {"a": 2, "i": 2, "e": 1}},
+    "sacred": {"onsets": {"l": 3, "s": 2, "n": 2}, "nuclei": {"a": 3, "e": 2}, "codas": {"": 3, "n": 1}},
+    "war": {"onsets": {"k": 3, "t": 2, "d": 2, "g": 1}, "nuclei": {"a": 2, "o": 1, "u": 1}, "codas": {"k": 2, "r": 2, "": 1}},
+    "person": {"onsets": {"m": 2, "n": 2, "l": 2, "r": 1}, "nuclei": {"a": 2, "e": 2, "i": 1}},
+    "speech": {"onsets": {"s": 2, "z": 2, "l": 2, "t": 1}, "nuclei": {"e": 2, "i": 2, "a": 1}}
+  },
+  "ablaut": [["a", "i"], ["o", "e"]],
+  "wear_rules": {
+    "levels": {"proper": 2, "basic": 1, "default": 0},
+    "steps": ["drop_unstressed_vowel", "assimilate_cluster", "drop_final_coda"]
+  },
+  "name_patterns": {
+    "place": ["descriptive", "possessive", "event"],
+    "person": ["meaning", "patronymic"],
+    "family": ["clan", "occupation"],
+    "title": ["role_honorific"],
+    "affixes": {"place": "an", "person_m": "os", "person_f": "ia", "honorific": "va"}
+  },
+  "absent_fields": {
+    "sea": {"strategy": "untranslatable", "note": "内陸の民。海を見たことがない"}
+  },
+  "gap_marker": "—"
+}

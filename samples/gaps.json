@@ -1,0 +1,30 @@
+[
+  {
+    "term": "嘘",
+    "strategy": "circumlocution",
+    "expression": ["曲がる", "言葉"],
+    "source_language": null,
+    "note": "この民は嘘という概念を持たない。偽りを述べるときは「曲がった言葉」と表現する。"
+  },
+  {
+    "term": "海",
+    "strategy": "untranslatable",
+    "expression": [],
+    "source_language": null,
+    "note": "内陸の民。海を見たことがなく、それを指す語も持たない。"
+  },
+  {
+    "term": "茶",
+    "strategy": "borrow",
+    "expression": [],
+    "source_language": "old-vrax",
+    "note": "隣国から喫茶の習慣とともに語も借用した。"
+  },
+  {
+    "term": "呪い",
+    "strategy": "forbid",
+    "expression": [],
+    "source_language": null,
+    "note": "禁忌により、呪いを言葉にすることそのものが許されない。"
+  }
+]

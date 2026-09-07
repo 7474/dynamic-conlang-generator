@@ -151,7 +151,7 @@ def _truthy(value: Any) -> bool:
 
 
 def import_entries(service: LexiconService, rows: list[dict[str, Any]], dry_run: bool = False,
-                   status: str = "canon") -> list[dict[str, Any]]:
+                   status: str = "canon", word_kind: str = "default") -> list[dict[str, Any]]:
     """Register rows one by one. Existing terms are skipped, errors are per row."""
     if dry_run:
         service = LexiconService(service.store, persist=False)
@@ -177,6 +177,7 @@ def import_entries(service: LexiconService, rows: list[dict[str, Any]], dry_run:
                 note=str(row.get("note", "") or ""),
                 aliases=_split(row.get("aliases")),
                 passthrough=_truthy(row.get("passthrough")),
+                word_kind=word_kind,
             )
             results.append({"row": number, "term": term, "result": "registered", "conlang": entry.conlang,
                             "status": entry.status, "origin": entry.origin})

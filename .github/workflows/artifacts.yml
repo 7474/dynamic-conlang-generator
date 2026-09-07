@@ -1,0 +1,223 @@
+name: artifacts
+
+# main への push で成果物を作る（design.md 1.6 / F）。
+# dictionary/ が無いリポジトリ状態（初期化前）ではスキップし、失敗させない。
+# 見出し語・訳文本文はログ要約に出さない（NFR-06）。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has_dictionary: ${{ steps.check.outputs.has_dictionary }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Check dictionary directory
+        id: check
+        run: |
+          if [ -d dictionary ]; then
+            echo "has_dictionary=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_dictionary=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.has_dictionary == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: List languages
+        run: python -m src.autolang.cli list-languages | tee list.json
+
+      - name: Export dictionaries (csv / tsv / etymology notes / families / gaps / grammar)
+        run: |
+          mkdir -p artifacts/export artifacts/etymology artifacts/families artifacts/gaps artifacts/grammar
+          python - <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          languages = json.load(open("list.json"))["languages"]
+          all_columns = "term,conlang,gloss,pos,field,status,aliases,introduced_in,etymology,origin,note"
+          etymology_columns = "term,conlang,field,status,origin,etymology"
+
+          def run(*cmd, out=None):
+              if out is not None:
+                  with open(out, "w", encoding="utf-8") as fh:
+                      subprocess.run(cmd, check=True, stdout=fh)
+              else:
+                  subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+
+          for lang in languages:
+              lid = lang["language_id"] if isinstance(lang, dict) else lang
+              base = [sys.executable, "-m", "src.autolang.cli", "--language", lid]
+              for fmt in ("csv", "tsv"):
+                  run(*base, "export", "--format", fmt, "--columns", all_columns,
+                      "--out", f"artifacts/export/{lid}.{fmt}")
+              run(*base, "export", "--format", "csv", "--columns", etymology_columns,
+                  "--sort", "family", "--out", f"artifacts/etymology/{lid}.csv")
+              run(*base, "families", out=f"artifacts/families/{lid}.json")
+              run(*base, "gaps", out=f"artifacts/gaps/{lid}.json")
+              run(*base, "grammar", out=f"artifacts/grammar/{lid}.json")
+
+          print(f"exported languages={len(languages)}")
+          PY
+
+      - name: Determine changed translations
+        id: changed
+        run: |
+          BEFORE="${{ github.event.before }}"
+          AFTER="${{ github.sha }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            BEFORE="$(git rev-parse "${AFTER}^" 2>/dev/null || true)"
+          fi
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            git diff --unified=0 "$BEFORE" "$AFTER" -- 'dictionary/*/translations/*.jsonl' > translations.diff || true
+          else
+            : > translations.diff
+          fi
+
+      - name: Synthesize speech for changed translations
+        env:
+          DCG_TTS_API_KEY: ${{ secrets.DCG_TTS_API_KEY }}
+          DCG_TTS_API_BASE: ${{ vars.DCG_TTS_API_BASE }}
+          DCG_TTS_MODEL: ${{ vars.DCG_TTS_MODEL }}
+          DCG_TTS_VOICE: ${{ vars.DCG_TTS_VOICE }}
+        run: |
+          mkdir -p artifacts/speech _site
+          if [ -n "$DCG_TTS_API_KEY" ]; then
+            export DCG_TTS_API_KEY_ENV=DCG_TTS_API_KEY
+            ENGINE=auto
+          else
+            ENGINE=local
+          fi
+          python - "$ENGINE" <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          engine = sys.argv[1]
+          try:
+              diff_text = open("translations.diff", encoding="utf-8").read()
+          except FileNotFoundError:
+              diff_text = ""
+
+          current_file = None
+          records = []
+          for line in diff_text.splitlines():
+              if line.startswith("+++ b/"):
+                  current_file = line[len("+++ b/"):]
+                  continue
+              if line.startswith("+++") or not line.startswith("+"):
+                  continue
+              payload = line[1:].strip()
+              if not payload:
+                  continue
+              try:
+                  record = json.loads(payload)
+              except json.JSONDecodeError:
+                  continue
+              m = re.match(r"dictionary/([^/]+)/translations/", current_file or "")
+              lang = record.get("language_id") or (m.group(1) if m else "")
+              rid = record.get("id") or ""
+              text = record.get("translation") or ""
+              if lang and rid and text:
+                  records.append((lang, rid, text))
+
+          seen = set()
+          count = 0
+          for lang, rid, text in records:
+              key = (lang, rid)
+              if key in seen:
+                  continue
+              seen.add(key)
+              # サイトの中に直接書く。_site の外に置くと Pages から再生できない。
+              out_dir = f"_site/{lang}/speech"
+              os.makedirs(out_dir, exist_ok=True)
+              subprocess.run(
+                  [sys.executable, "-m", "src.autolang.cli", "--language", lang,
+                   "speech", text, "--out", f"{out_dir}/{rid}.wav", "--engine", engine],
+                  check=True, stdout=subprocess.DEVNULL,
+              )
+              count += 1
+
+          print(f"synthesized speech files={count}")
+          PY
+          # エクスポートの成果物にも同じ wav を残す
+          if [ -d _site ]; then
+            find _site -name "*.wav" -print0 | while IFS= read -r -d "" f; do
+              rel="${f#_site/}"
+              mkdir -p "artifacts/speech/$(dirname "$rel")"
+              cp "$f" "artifacts/speech/$rel"
+            done
+          fi
+
+      - name: Build dictionary site
+        run: |
+          mkdir -p _site
+          python -m src.autolang.cli site --all-languages --out _site --audio-dir _site | tee site.json
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## dcg artifacts"
+            [ -f list.json ] && python -c "import json;d=json.load(open('list.json'));print(f\"- languages: {len(d.get('languages', []))}\")"
+            [ -f site.json ] && python -c "import json;d=json.load(open('site.json'));print(f\"- site files: {len(d.get('files', []))}\")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifacts (export / etymology / families / gaps / grammar / speech)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictionary-artifacts
+          path: artifacts/
+          if-no-files-found: warn
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Upload site (plain build artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictionary-site
+          path: _site/
+          if-no-files-found: warn
+
+  deploy-pages:
+    needs: [check, build]
+    if: needs.check.outputs.has_dictionary == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

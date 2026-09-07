@@ -45,14 +45,29 @@ jobs:
           if [ -f lint.json ]; then
             python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
+          from collections import Counter
           data = json.load(open("lint.json"))
           print("## dcg lint")
           for r in data["reports"]:
               c = r["counts"]
               print(f"- **{r['language_id']}**: ok={r['ok']} entries={c.get('entries')} canon={c.get('canon')} provisional={c.get('provisional')} absent={c.get('absent')} errors={c.get('errors')} warnings={c.get('warnings')}")
-              for e in r["errors"][:20]:
-                  print(f"  - error `{e['check']}`: {e['message']}")
-              for w in r["warnings"][:20]:
-                  print(f"  - warning `{w['check']}`: {w['message']}")
+              err_by_check = Counter(e["check"] for e in r["errors"])
+              warn_by_check = Counter(w["check"] for w in r["warnings"])
+              if err_by_check:
+                  print("  - errors by check: " + ", ".join(f"`{k}`={v}" for k, v in sorted(err_by_check.items())))
+              if warn_by_check:
+                  print("  - warnings by check: " + ", ".join(f"`{k}`={v}" for k, v in sorted(warn_by_check.items())))
+          # 見出し語・訳文本文は要約に出さない（docs/design.md 5 章、NFR-06）。
+          # メッセージ本文はこれらを含むので、検査ごとの件数だけを載せ、
+          # 詳細は lint.json のアーティファクトで見る。
+          print("")
+          print("検査ごとの件数のみ。対象語と訳文は `lint.json` アーティファクトを見ること（NFR-06）。")
           PY
           fi
+      - name: Upload lint report
+        if: always() && hashFiles('lint.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: lint.json
+          retention-days: 14

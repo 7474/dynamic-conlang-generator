@@ -1,0 +1,8 @@
+# CODEOWNERS（design.md 4 章「認可・保護」/ NFR-04）。
+# 設計ファイル・辞書・仕様・CI 定義の変更は必ずレビューを通す。
+
+/dictionary/                 @7474
+/dictionary/*/designs/       @7474
+/docs/                       @7474
+/specs/                      @7474
+/.github/                    @7474

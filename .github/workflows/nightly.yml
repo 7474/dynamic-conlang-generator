@@ -1,0 +1,135 @@
+name: nightly
+
+# 未翻訳の台詞ファイルを OpenAI 互換 API 経由で翻訳し、ブランチに push して PR を開く（design.md 1.6・任意）。
+# 既定で無効。有効化するにはリポジトリ変数 DCG_NIGHTLY=1 を設定する（job level の if で判定）。
+# API キーは secrets 経由の環境変数のみで渡す（NFR-04）。このワークフローは PR を開くだけでマージはしない。
+#
+# 台詞ファイルの置き場所（本ワークフローの規約）:
+#   dictionary/<language_id>/pending/*.txt — 1 行 1 文、UTF-8。
+#   すでに translations/*.jsonl に source_text として記録済みの行は「翻訳済み」として除外する。
+
+on:
+  schedule:
+    - cron: '0 18 * * *'  # 毎日 UTC 18:00（JST 03:00）
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dcg-nightly
+  cancel-in-progress: false
+
+jobs:
+  auto-translate:
+    if: vars.DCG_NIGHTLY == '1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Find untranslated lines
+        id: find
+        run: |
+          python - <<'PY'
+          import glob
+          import json
+          from pathlib import Path
+
+          root = Path("dictionary")
+          manifest = {}
+          if root.is_dir():
+              import sys
+              sys.path.insert(0, ".")
+              from src.autolang.store import LanguageStore
+
+              for lang_dir in sorted(p.name for p in root.iterdir() if p.is_dir()):
+                  store = LanguageStore(root, lang_dir)
+                  if not store.exists():
+                      continue
+                  translated = {r.source_text for r in store.iter_translations()}
+                  lines = []
+                  for pending_file in sorted(glob.glob(str(root / lang_dir / "pending" / "*.txt"))):
+                      for raw in Path(pending_file).read_text(encoding="utf-8").splitlines():
+                          line = raw.strip()
+                          if line and line not in translated and line not in lines:
+                              lines.append(line)
+                  if lines:
+                      manifest[lang_dir] = lines
+
+          Path("nightly_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+          print(f"languages_with_pending={len(manifest)}")
+          PY
+          if [ -s nightly_manifest.json ] && [ "$(python -c "import json;print(len(json.load(open('nightly_manifest.json'))))")" != "0" ]; then
+            echo "has_pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Translate via OpenAI-compatible API (fallback: rule-based)"
+        if: steps.find.outputs.has_pending == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.DCG_NIGHTLY_API_KEY }}
+          DCG_API_BASE: ${{ vars.DCG_API_BASE }}
+          DCG_API_KEY_ENV: OPENAI_API_KEY
+          DCG_ALLOWED_API_BASES: ${{ vars.DCG_ALLOWED_API_BASES }}
+          DCG_ALLOWED_API_KEY_ENVS: OPENAI_API_KEY
+          DCG_MODEL: ${{ vars.DCG_MODEL }}
+        run: |
+          python - <<'PY'
+          import datetime
+          import json
+          import subprocess
+          import sys
+
+          manifest = json.load(open("nightly_manifest.json", encoding="utf-8"))
+          introduced_in = f"nightly-{datetime.date.today().isoformat()}"
+          total = 0
+          for lang, lines in manifest.items():
+              cmd = [sys.executable, "-m", "src.autolang.cli", "--language", lang, "translate"]
+              cmd += lines
+              cmd += ["--introduced-in", introduced_in]
+              subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+              total += len(lines)
+          print(f"translated_lines={total}")
+          PY
+
+      - name: Lint before opening PR
+        if: steps.find.outputs.has_pending == 'true'
+        run: python -m src.autolang.cli lint --all-languages --allow-provisional | tee nightly_lint.json
+
+      - name: Check for changes
+        id: diffcheck
+        if: steps.find.outputs.has_pending == 'true'
+        run: |
+          if git diff --quiet -- dictionary; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit, push branch and open PR (no merge)
+        if: steps.find.outputs.has_pending == 'true' && steps.diffcheck.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DATE="$(date -u +%Y-%m-%d)"
+          BRANCH="nightly/auto-translate-${DATE}-${GITHUB_RUN_NUMBER}"
+          git config user.name "dcg-nightly-bot"
+          git config user.email "dcg-nightly-bot@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add dictionary
+          git commit -m "chore(nightly): auto-translate pending lines (${DATE})"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(nightly): auto-translate pending lines (${DATE})" \
+            --body "nightly.yml による自動翻訳。OpenAI 互換 API 経由の仮登録（\`provisional\`）。マージ前に \`dcg lint\` と差分レビューを確認すること。この PR 自体は自動マージしない（design.md 1.6 / 4 章）。"

@@ -93,40 +93,45 @@ Phase 5 はデータ形式を決めるため他より先に行う。Phase 6 と 
 |---|---|---|---|
 | FR-01 | 言語ディレクトリ、エントリ構造、平坦 JSON の読み込みと移行、1エントリ1行の保存 | 済 | `tests/test_model.py`, `tests/test_store.py` |
 | FR-01 | 登録3方式、一意性（生成の回避・語形指定のエラー・予約語形）、別名、確定・却下・改訂・廃止・凍結、一括確定・却下（導入位置）、一括登録、エクスポート（列・並び順・状態・語源ノート） | 済 | `tests/test_lexicon.py`, `tests/test_export.py`, `tests/test_cli.py` |
-| FR-01 | 検索・絞込コマンド、git コミット規約の自動化 | 未 | Phase 6, 8 |
+| FR-01 | 検索・絞込コマンド（`search`） | 済 | `tests/test_lexicon.py`, `tests/test_cli.py`, `tests/test_use_cases.py` |
+| FR-01 | git コミット規約の自動化 | 済 | Skills の共通手順（`.claude/skills/conlang-*/SKILL.md`）と `docs/design.md` 2.4 |
 | FR-02 | グロス生成・複合・派生・決定的合成 | 済 | `tests/test_dcg.py` |
-| FR-02 | 語族優先、`propose`、設計版に従う生成規則の全項目 | 未 | Phase 6 |
+| FR-02 | 語族優先、`propose`、設計版に従う生成規則の全項目 | 済 | `tests/test_etymology.py`, `tests/test_lexicon.py`, `tests/test_cli.py` |
 | FR-03 | 意味スロット翻訳、語順（設計の `word_order`）、past/negation/question/plural マーカー | 済 | `tests/test_dcg.py` |
 | FR-04 | 字種分割、複数文の1要求、解決順（透過→欠落→辞書→親写像→補完）、`--dictionary-only`、仮登録、`dry_run`、導入位置、透過語、欠落処理（迂言・空所・禁止）、翻訳履歴の記録 | 済 | `tests/test_pipeline.py`, `tests/test_cli.py` |
-| FR-04 | 欠落の借用方針、語族規則での補完 | 未 | Phase 6 |
+| FR-04 | 欠落の借用方針、語族規則での補完、意味場単位の欠落の翻訳時適用 | 済 | `tests/test_pipeline.py`, `tests/test_use_cases.py` |
 | FR-05 | wav・TTS fallback・wav 検証・使用エンジン返却・声指定 | 済 | `tests/test_speech.py` |
-| FR-05 | 音節 `phonetic`・発音ガイド・TTS 入力切替・欠落マーカーの休止・CI での音声生成 | 未 | Phase 6, 8 |
+| FR-05 | 音節 `phonetic`・発音ガイド・TTS 入力切替・欠落マーカーの休止 | 済 | `tests/test_speech.py`, `tests/test_cli.py` |
+| FR-05 | CI での音声生成 | 済 | `.github/workflows/artifacts.yml` |
 | FR-06 | 設計の版管理（全版保持・適用・現行版）、既定設計、正規化と検証、文法要点、ルールベース fallback の提案 | 済 | `tests/test_design.py`, `tests/test_store.py`, `tests/test_design_support.py` |
-| FR-06 | プレビュー、設計入力拡張、派生規則提案、意味場・由来案・語源説明文・欠落候補の提案、見直し適用 | 未 | Phase 6, 7 |
-| FR-07 | CLI 26 サブコマンドと契約 `specs/cli.json` | 済 | `tests/test_cli.py` |
-| FR-07 | 語生成ツール（`propose` / `coin-name` / `wear` / `borrow` / `map` / `preview` / `families`）、Skills 7本 | 未 | Phase 6, 7 |
-| FR-07 | 包装（MCP / Web API） | 未 | Phase 10（必要時） |
+| FR-06 | プレビュー、派生規則提案、意味場・由来案・語源説明文・欠落候補の提案、見直し提案と適用 | 済 | `tests/test_design_support.py`, `tests/test_cli.py` |
+| FR-07 | CLI サブコマンドと契約 `specs/cli.json` | 済 | `tests/test_cli.py` |
+| FR-07 | 語生成ツール（`propose` / `coin-name` / `wear` / `borrow` / `map` / `preview` / `families`）、Skills 7本 | 済 | `tests/test_cli.py`, `.claude/skills/conlang-*/SKILL.md` |
+| FR-07 | 包装（MCP / Web API） | 未 | Phase 10（外部連携が必要になった時点で `specs/cli.json` から導出する） |
 | FR-08 | PR による確定・却下（`confirm` / `reject` と lint の `provisional` 検査） | 済 | `tests/test_lint.py` |
-| FR-08 | 辞書サイト（Pages）、Skills での操作 | 未 | Phase 7, 8 |
+| FR-08 | 辞書サイト（Pages）、Skills での操作 | 済 | `tests/test_site.py`, `.github/workflows/artifacts.yml`, `.claude/skills/` |
 | FR-09 | 言語の作成・一覧、`language_id`、`default` 無効化、言語全体の入出力（往復一致） | 済 | `tests/test_store.py`, `tests/test_cli.py` |
 | FR-09 | 派生言語: 親の `canon` 語の写像（音韻対応・接辞置換）、`inherited` での仮登録、子の上書き優先、欠落の継承 | 済 | `tests/test_lexicon.py`, `tests/test_pipeline.py` |
-| FR-09 | 派生規則の提案、継承の明示再実行 | 未 | Phase 6 |
+| FR-09 | 派生規則の提案（`propose-derivation`）、継承の明示再実行（`inherit`） | 済 | `tests/test_design_support.py`, `tests/test_lexicon.py`, `tests/test_cli.py` |
 | FR-10 | 翻訳履歴の保存（導入位置ごとの jsonl）、`impact`、`retranslate`、lint の再翻訳一致 | 済 | `tests/test_pipeline.py`, `tests/test_lint.py` |
-| FR-10 | 履歴の検索コマンド | 未 | Phase 8 |
+| FR-10 | 履歴の検索 | 済 | `impact` と `translations/<導入位置>.jsonl`、辞書サイトの訳文ページ（`tests/test_site.py`） |
 | FR-11 | 語源の記録（root / compound / map の段階）、語源ノートの出力 | 済 | `tests/test_export.py` |
-| FR-11 | 語根ストアの利用、意味場派生、音象徴、命名、摩耗、借用、語族一覧、近似警告（警告は済） | 未 | Phase 6 |
+| FR-11 | 語根ストアの利用、意味場派生、音象徴、命名、摩耗、借用、語族一覧、近似警告 | 済 | `tests/test_etymology.py`, `tests/test_lexicon.py`, `tests/test_cli.py` |
 | FR-12 | 欠落の登録・解除・一覧、迂言・空所・禁止、派生言語への継承、`dry_run` での禁止検出 | 済 | `tests/test_lexicon.py`, `tests/test_pipeline.py`, `tests/test_cli.py` |
-| FR-12 | 借用方針、意味場単位の欠落の翻訳時適用、AI 候補・迂言案 | 未 | Phase 6, 7 |
-| NFR-01 | LLM 不使用時の照合翻訳・検証・エクスポート・ローカル音声 | 済 | `tests/test_pipeline.py`, `tests/test_cli.py` |
-| NFR-02 | 照合翻訳・合成語・写像の再現性 | 済 | `tests/test_pipeline.py`, `tests/test_lexicon.py` |
-| NFR-03 | 常駐サーバ無し。複数文は1要求（LLM 集約は Phase 7 の Skills 手順で） | 済 | — |
+| FR-12 | 借用方針、意味場単位の欠落の翻訳時適用、AI 候補・迂言案 | 済 | `tests/test_pipeline.py`, `tests/test_design_support.py` |
+| NFR-01 | LLM 不使用時の照合翻訳・検証・エクスポート・ローカル音声 | 済 | `tests/test_pipeline.py`, `tests/test_cli.py`, `tests/test_quality.py` |
+| NFR-02 | 照合翻訳・合成語・写像・摩耗・借用・候補列の再現性 | 済 | `tests/test_etymology.py`, `tests/test_pipeline.py`, `tests/test_quality.py` |
+| NFR-03 | 常駐サーバ無し。複数文は1要求 | 済 | — |
 | NFR-04 | 外部 API キーの環境変数管理 | 済 | `tests/test_ai_client.py` |
-| NFR-04 | ブランチ保護・CODEOWNERS、凍結差分検査（`lint --base`） | 一部 | 凍結差分は済（`tests/test_lint.py`）。ブランチ保護と CODEOWNERS は Phase 8 |
+| NFR-04 | ブランチ保護・CODEOWNERS、凍結差分検査（`lint --base`） | 済 | `.github/CODEOWNERS`、README の運用手順、`tests/test_lint.py` |
 | NFR-05 | JSON ストア、CLI 契約の固定 | 済 | `tests/test_cli.py` |
-| NFR-06 | CLI の結果 JSON、`lint.yml` の PR 要約 | 済 | `.github/workflows/lint.yml` |
-| 受入 | サンプルセリフ集・品質基準・ユースケース受け入れ確認のテスト化 | 未 | Phase 9 |
+| NFR-06 | CLI の結果 JSON、`lint.yml` の PR 要約 | 済 | `.github/workflows/lint.yml`, `.github/workflows/artifacts.yml` |
+| 受入 | サンプルセリフ集・品質基準・ユースケース受け入れ確認のテスト化 | 済 | `samples/`, `tests/test_quality.py`, `tests/test_use_cases.py` |
+
+Phase 6〜9 は完了。残るのは Phase 10（包装）のみで、外部連携の必要が生じた時点で着手する。
 
 ## 6. 継続課題
+
 - 辞書ストアのDB実装（`DictionaryStoreProtocol` を実装して差し替え）
 - ルールベース解析の語彙分割強化（形態素解析器の導入検討）
 - LLM 応答のスキーマ検証（現状は必須キーのみ確認）

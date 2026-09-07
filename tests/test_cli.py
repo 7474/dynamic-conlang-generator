@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import os
 import tempfile
 import unittest
@@ -18,6 +19,10 @@ class CliCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.work = Path(self.tmp.name)
         self.root = self.work / "dictionary"
+        # LLM 経路を止めて決定的な fallback だけを見る（docs/design.md 3.4、NFR-01）。
+        env = patch.dict(os.environ, {"DCG_API_KEY_ENV": "OPENAI_API_KEY", "OPENAI_API_KEY": ""}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
 
     def dcg(self, *args: str, expect: int = 0, language: str | None = None) -> dict:
         argv = ["--root", str(self.root)]
@@ -39,6 +44,9 @@ class TestCliContract(CliCase):
         self.dcg("register", "城", "--status", "provisional", "--introduced-in", "ep01")
         self.dcg("translate", "狼を見た", "--introduced-in", "ep01")
         self.dcg("export-language", "--out", str(self.work / "bundle.json"))
+        (self.work / "review.json").write_text(
+            json.dumps({"suggestions": [{"term": "狼", "current": "vorakh", "suggested": "vorakhu", "reason": "sample"}]},
+                       ensure_ascii=False), encoding="utf-8")
         samples = {
             "list-languages": [],
             "create-language": ["--id", "second"],
@@ -66,6 +74,21 @@ class TestCliContract(CliCase):
             "translate-semantics": ['{"object": "wolf", "past": true}'],
             "analyze": ["昨日森で狼を見た"],
             "speech": ["vorak", "--out", str(self.work / "s.wav")],
+            "propose": ["剣", "sword", "--n", "2"],
+            "coin-name": ["place", "--parts", "ash;forest", "--origin", "灰の森"],
+            "wear": ["vorakan", "--level", "2"],
+            "borrow": ["kaffee", "--from", "german"],
+            "map": ["vorak"],
+            "preview": ["--gloss", "wolf;forest", "--n", "2"],
+            "families": [],
+            "derive-language": ["--id", "child", "--parent", "default", "--phonology", "v>w", "--inherit"],
+            "inherit": ["--dry-run"],
+            "search": ["狼"],
+            "propose-derivation": ["--parent", "default"],
+            "review": [],
+            "apply-review": [str(self.work / "review.json"), "--dry-run"],
+            "grammar": [],
+            "site": ["--out", str(self.work / "site")],
         }
         names = [c["name"] for c in SPEC["commands"]]
         self.assertEqual(sorted(names), sorted(samples), "spec and test samples must list the same commands")
@@ -160,6 +183,331 @@ class TestCliBehaviour(CliCase):
             code = main(["--root", str(self.root), "list-languages"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["languages"], [])
+
+
+class TestCliWordCraft(CliCase):
+    """語生成・命名・摩耗・借用・写像（docs/design.md 3.3 / 3.8 / 3.9、FR-02 / FR-11）。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+
+    def test_propose_returns_candidates_and_leaves_the_lexicon_alone(self) -> None:
+        before = self.dcg("export", "--format", "json")["content"]
+        result = self.dcg("propose", "剣", "sword", "--n", "3")
+        self.assertEqual(result["field"], "war")
+        self.assertEqual(len(result["candidates"]), 3)
+        for candidate in result["candidates"]:
+            self.assertEqual(sorted(candidate), ["etymology", "form", "method", "note", "warnings"])
+            self.assertTrue(candidate["etymology"]["steps"])
+        forms = [c["form"] for c in result["candidates"]]
+        self.assertEqual(len(set(forms)), 3, forms)
+
+        self.assertIsNone(result["registered"])
+        self.assertEqual(self.dcg("export", "--format", "json")["content"], before)
+        self.assertEqual(self.dcg("search", "剣")["count"], 0)
+        self.assertEqual([c["form"] for c in self.dcg("propose", "剣", "sword", "--n", "3")["candidates"]], forms)
+
+    def test_propose_with_register_writes_the_first_candidate(self) -> None:
+        forms = [c["form"] for c in self.dcg("propose", "剣", "sword", "--n", "2")["candidates"]]
+        result = self.dcg("propose", "剣", "sword", "--n", "2", "--register", "--introduced-in", "ep02")
+        entry = result["registered"]
+        self.assertEqual(entry["conlang"], forms[0])
+        self.assertEqual(entry["origin"], "gloss")
+        self.assertEqual(entry["field"], "war")
+        self.assertEqual(entry["introduced_in"], "ep02")
+        self.assertEqual(self.dcg("search", "剣")["count"], 1)
+        # 語根は語の登録と同じ書き込みで残る（docs/design.md 7）
+        self.assertIn(entry["etymology"]["root"], [f["root"] for f in self.dcg("families")["families"]])
+
+    def test_propose_and_register_agree_at_every_wear_level(self) -> None:
+        """摩耗は 3.3-6 の手順なので `propose` の候補にも掛かること（FR-02、UC-04）。
+
+        `propose --register` は Skills の主要な登録経路なので、同じ入力に対して
+        `register` と同じ語形にならなければ摩耗規則が事実上無効になる。
+        """
+        design = {"wear_rules": {"levels": {"proper": 2, "basic": 1, "default": 0}}}
+        path = self.work / "wear.json"
+        path.write_text(json.dumps(design), encoding="utf-8")
+        self.dcg("apply-design", str(path))
+
+        # まず何も登録せずに 3 段階を出す（登録すると次の段階が衝突して 1 段階戻る）
+        candidates = {
+            kind: self.dcg("propose", "犬", "dog", "--n", "1", "--word-kind", kind)["candidates"][0]
+            for kind in ("default", "basic", "proper")
+        }
+        for kind in ("basic", "proper"):
+            steps = [step["op"] for step in candidates[kind]["etymology"]["steps"]]
+            self.assertIn("wear", steps, f"{kind} の候補に摩耗の段階が残っていない")
+        self.assertLess(len(candidates["proper"]["form"]), len(candidates["default"]["form"]),
+                        "摩耗度を上げても短くならない")
+
+        # 同じ辞書状態なら propose の候補と register の語形が一致すること
+        for kind in ("default", "basic", "proper"):
+            term = f"犬-{kind}"
+            expected = self.dcg("propose", term, "dog", "--n", "1", "--word-kind", kind)["candidates"][0]["form"]
+            entry = self.dcg("register", term, "dog", "--word-kind", kind)["entry"]
+            self.assertEqual(entry["conlang"], expected, f"{kind} で propose と register が食い違う")
+
+    def test_propose_method_limits_the_generation_path(self) -> None:
+        compound = self.dcg("propose", "竜騎士", "dragon", "knight", "--method", "compound", "--n", "1")
+        self.assertEqual(compound["candidates"][0]["form"], "Vrax-kenor")
+        self.assertEqual(compound["candidates"][0]["method"], "compound")
+        stem = self.dcg("propose", "竜騎士", "dragon", "knight", "--method", "stem", "--n", "1")
+        self.assertNotEqual(stem["candidates"][0]["method"], "compound")
+
+    def test_coin_name_builds_a_pattern_and_keeps_the_wear_steps(self) -> None:
+        args = ("coin-name", "place", "--parts", "ash;forest", "--origin", "灰の森", "--n", "2")
+        result = self.dcg(*args)
+        self.assertEqual(result["kind"], "place")
+        self.assertEqual(result["pattern"], "descriptive")
+        # 構成語は 3.3 の経路で解決される。"forest" は組み込みの種語彙、"ash" は
+        # 語根から作られる（英語グロスのローマ字化ではない、docs/design.md 3.3-2）。
+        self.assertEqual(result["parts"][1], "sylva")
+        self.assertNotIn("ash", result["parts"][0])
+        steps = result["candidates"][0]["etymology"]["steps"]
+        self.assertEqual(steps[0]["op"], "compound")
+        self.assertIn("wear", [step["op"] for step in steps])  # 固有名詞の摩耗（3.8-4）
+        self.assertTrue(result["candidates"][0]["form"][:1].isupper())
+        self.assertEqual(result, self.dcg(*args))
+        self.assertEqual(self.dcg("search", "灰森")["count"], 0)
+
+    def test_coin_name_registers_a_proper_noun(self) -> None:
+        result = self.dcg("coin-name", "place", "--parts", "ash;forest", "--origin", "灰の森",
+                          "--register", "--term", "灰森", "--introduced-in", "ep03")
+        entry = result["registered"]
+        self.assertEqual(entry["pos"], "proper")
+        self.assertEqual(entry["conlang"], result["candidates"][0]["form"])
+        self.assertEqual(entry["gloss"], ["ash", "forest"])
+        self.assertEqual(entry["note"], "灰の森")
+        self.assertEqual(self.dcg("search", "灰森")["results"][0]["conlang"], entry["conlang"])
+
+        # 3.8-2: 未登録の構成語は provisional で補完され、語源から辿れる
+        for part, form in zip(result["gloss"], result["parts"]):
+            found = self.dcg("search", part)["results"]
+            self.assertEqual([row["conlang"] for row in found if row["term"] == part], [form], part)
+            self.assertEqual([row["status"] for row in found if row["term"] == part], ["provisional"], part)
+        self.assertIn(result["parts"][1], entry["etymology"]["steps"][0]["form"])
+
+    def test_coin_name_without_register_writes_nothing(self) -> None:
+        before = self.dcg("search", "")["count"]
+        self.dcg("coin-name", "person", "--parts", "iron;friend", "--origin", "鉄の友")
+        self.assertEqual(self.dcg("search", "")["count"], before, "--register なしで辞書が変わった")
+
+    def test_wear_follows_the_design_levels(self) -> None:
+        worn = self.dcg("wear", "vorakan", "--level", "2")
+        self.assertEqual(worn["worn"], "vokan")
+        self.assertEqual([step["op"] for step in worn["steps"]], ["wear", "wear"])
+        self.assertEqual(worn, self.dcg("wear", "vorakan", "--level", "2"))
+        self.assertEqual(self.dcg("wear", "vorakan")["worn"], "vorakan")  # default は摩耗しない
+        self.assertEqual(self.dcg("wear", "vorakan", "--kind", "proper")["worn"], "vokan")
+        self.assertEqual(self.dcg("wear", "vorakan", "--kind", "basic")["worn"], "vorkan")
+
+    def test_borrow_adapts_the_source_word(self) -> None:
+        loan = self.dcg("borrow", "kaffee", "--from", "german")
+        self.assertEqual(loan["source_language"], "german")
+        self.assertEqual(loan["source_form"], "kaffee")
+        self.assertEqual(loan["steps"][0]["op"], "loan")
+        self.assertEqual(loan["steps"][0]["detail"], "german:kaffee")
+        self.assertEqual(loan, self.dcg("borrow", "kaffee", "--from", "german"))
+        self.assertEqual(self.dcg("search", "珈琲")["count"], 0)
+
+        registered = self.dcg("borrow", "kaffee", "--from", "german", "--term", "珈琲", "--register")["registered"]
+        self.assertEqual(registered["conlang"], loan["form"])
+        self.assertEqual(registered["origin"], "loan")
+        self.assertEqual(registered["status"], "provisional")
+        self.assertEqual(registered["etymology"]["loan_from"], "german")
+        self.assertEqual(self.dcg("search", "珈琲")["count"], 1)
+
+    def test_preview_does_not_save_the_design(self) -> None:
+        versions = self.dcg("design")["versions"]
+        result = self.dcg("preview", "--gloss", "wolf;forest", "--n", "2")
+        self.assertEqual([sample["gloss"] for sample in result["samples"]], ["wolf", "forest"])
+        self.assertEqual([sample["field"] for sample in result["samples"]], ["beast", "nature"])
+        self.assertEqual(result["design"]["version"], 1)
+        self.assertEqual(self.dcg("design")["versions"], versions)
+        self.assertEqual(result, self.dcg("preview", "--gloss", "wolf;forest", "--n", "2"))
+
+    def test_families_lists_roots_and_their_members(self) -> None:
+        self.dcg("register", "犬", "dog")
+        families = self.dcg("families")["families"]
+        beast = next(family for family in families if family["root"] == "vorak")
+        self.assertEqual(beast["field"], "beast")
+        self.assertEqual(sorted(member["term"] for member in beast["members"]), ["犬", "狼"])
+        self.assertEqual(self.dcg("search", "犬")["results"][0]["root"], "vorak")  # 語族を共有する
+        filtered = self.dcg("families", "--field", "beast")["families"]
+        self.assertTrue(all(family["field"] == "beast" for family in filtered))
+        self.assertEqual(len(filtered), 1)
+
+    def test_grammar_returns_the_word_order_and_markers(self) -> None:
+        grammar = self.dcg("grammar")["grammar"]
+        self.assertEqual(grammar["word_order"], "SOV")
+        self.assertEqual(grammar["sentence_frame"], "time location subject object verb")
+        self.assertEqual(grammar["markers"], {"past": "na", "negation": "ne", "question": "ka", "plural": "-i"})
+        self.assertEqual(grammar["gap_marker"], "—")
+
+    def test_speech_sends_the_pronunciation_guide(self) -> None:
+        spoken = self.dcg("speech", "vorak", "--out", str(self.work / "a.wav"), "--voice", "alto")
+        self.assertEqual(spoken["phonetic"], "vo.rak")
+        self.assertEqual(spoken["guide"], "vo.ɾak")
+        self.assertEqual(spoken["engine_used"], "local")
+        silent = self.dcg("speech", "vorak", "--out", str(self.work / "b.wav"), "--no-guide")
+        self.assertEqual(silent["guide"], "")
+        self.assertEqual(silent["phonetic"], "vo.rak")
+
+
+class TestCliLanguageWork(CliCase):
+    """派生言語・検索・見直し・辞書サイト（docs/design.md 3.4 / 3.7、FR-01 / FR-06 / FR-08）。"""
+
+    def test_derive_language_maps_only_canon_words_and_inherit_is_idempotent(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+        self.dcg("register", "城", "--status", "provisional")
+        created = self.dcg("derive-language", "--id", "old", "--parent", "default", "--phonology", "v>w",
+                           "--suffix", "in>en", "--inherit")
+        self.assertEqual(created["created"]["parent_language_id"], "default")
+        self.assertEqual(created["derivation"], {"phonology_map": [["v", "w"]], "suffix_map": {"in": "en"}})
+        self.assertEqual([item["term"] for item in created["inherited"]], ["狼"])  # provisional の 城 は写さない
+        self.assertEqual(created["inherited"][0]["conlang"], "worak")
+
+        inherited = self.dcg("search", "狼", language="old")["results"][0]
+        self.assertEqual(inherited["conlang"], "worak")
+        self.assertEqual(inherited["origin"], "inherited")
+        self.assertEqual(inherited["status"], "provisional")
+        self.assertEqual(self.dcg("map", "vorak", language="old"),
+                         {"form": "vorak", "mapped": "worak", "parent_language_id": "default"})
+
+        again = self.dcg("inherit", language="old")  # 2 回目は増えない（docs/design.md 3.7-5）
+        self.assertEqual(again["inherited"], [])
+        self.assertEqual(again["count"], 0)
+        self.assertEqual(self.dcg("search", "wor", language="old")["count"], 1)
+
+        self.dcg("confirm", "城", language="default")
+        dry = self.dcg("inherit", "--dry-run", language="old")
+        self.assertEqual([item["term"] for item in dry["inherited"]], ["城"])
+        self.assertEqual(self.dcg("search", "城", language="old")["count"], 0)  # --dry-run は書かない
+
+    def test_derive_language_uses_a_proposed_derivation_when_none_is_given(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        proposed = self.dcg("propose-derivation", "--parent", "default")
+        self.assertEqual(proposed["parent_language_id"], "default")
+        self.assertEqual(proposed["mode_used"], "fallback")
+        self.assertTrue(proposed["derivation"]["phonology_map"])
+        created = self.dcg("derive-language", "--id", "young", "--parent", "default")
+        self.assertEqual(created["derivation"], proposed["derivation"])
+        self.assertEqual(created["inherited"], [])
+
+    def test_search_hits_aliases_and_narrows_down(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf", "--introduced-in", "ep01")
+        self.dcg("alias", "狼", "おおかみ")
+        self.dcg("register", "犬", "dog", "--status", "provisional", "--introduced-in", "ep02")
+
+        alias_hit = self.dcg("search", "おおかみ")
+        self.assertEqual(alias_hit["count"], 1)
+        self.assertEqual(alias_hit["results"][0]["term"], "狼")  # 返るのは現行エントリ
+        self.assertEqual(alias_hit["results"][0]["matched"], "alias")
+
+        self.assertEqual(self.dcg("search", "o")["count"], 2)
+        self.assertEqual([r["term"] for r in self.dcg("search", "o", "--status", "provisional")["results"]], ["犬"])
+        self.assertEqual([r["term"] for r in self.dcg("search", "o", "--introduced-in", "ep01")["results"]], ["狼"])
+        self.assertEqual(self.dcg("search", "o", "--limit", "1")["count"], 1)
+        self.assertEqual(self.dcg("search", "o", "--field", "nature")["count"], 0)
+        self.assertEqual(self.dcg("search", "o", "--root", "vorak")["count"], 2)
+
+    def test_review_and_apply_review_round_trip(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "灯", "--conlang", "mirak", "--field", "nature")
+        self.dcg("register", "鏡", "--conlang", "mirek", "--field", "war")
+
+        review = self.dcg("review")
+        self.assertEqual(review["mode_used"], "fallback")
+        suggested = {item["term"]: item["suggested"] for item in review["suggestions"]}
+        self.assertEqual(sorted(suggested), ["灯", "鏡"])
+        self.assertTrue(all(item["reason"] for item in review["suggestions"]))
+        self.assertEqual(self.dcg("review", "--field", "war")["count"], 0)  # 語族外の相手が居ない
+
+        path = self.work / "review.json"
+        path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
+        dry = self.dcg("apply-review", str(path), "--dry-run")
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual(sorted(item["term"] for item in dry["applied"]), ["灯", "鏡"])
+        self.assertEqual(self.dcg("search", "灯")["results"][0]["conlang"], "mirak")  # まだ書いていない
+
+        applied = self.dcg("apply-review", str(path))
+        self.assertFalse(applied["dry_run"])
+        self.assertEqual(applied["skipped"], [])
+        row = self.dcg("search", "灯")["results"][0]
+        self.assertEqual(row["conlang"], suggested["灯"])
+        self.assertIn("mirak", row["aliases"])  # 旧形は別名に残る
+        self.assertEqual([item["reason"] for item in self.dcg("apply-review", str(path))["skipped"]],
+                         ["変更なし", "変更なし"])  # 2 回目は何も起きない
+
+    def test_apply_review_keeps_locked_entries(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+        self.dcg("lock", "狼")
+        path = self.work / "locked.json"
+        path.write_text(json.dumps([{"term": "狼", "current": "vorak", "suggested": "vorek", "reason": "test"}],
+                                   ensure_ascii=False), encoding="utf-8")
+        result = self.dcg("apply-review", str(path))
+        self.assertEqual(result["applied"], [])
+        self.assertEqual(result["skipped"][0]["reason"], "locked のため対象外")
+        self.assertEqual(self.dcg("search", "狼")["results"][0]["conlang"], "vorak")
+
+    def test_site_writes_the_pages_of_every_language(self) -> None:
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+        self.dcg("translate", "狼を見た", "--introduced-in", "ep01")
+        self.dcg("create-language", "--id", "old", "--parent", "default")
+
+        out = self.work / "site"
+        result = self.dcg("site", "--out", str(out))
+        self.assertEqual(result["out"], str(out))
+        self.assertTrue((out / "index.html").exists())
+        for name in ("index.html", "etymology.html", "families.html", "gaps.html", "grammar.html",
+                     "translations.html", "lexicon.json"):
+            self.assertTrue((out / "default" / name).exists(), name)
+        self.assertEqual(result["files"], [str(path) for path in result["files"] if Path(path).exists()])
+        self.assertFalse((out / "old").exists())
+
+        every = self.dcg("site", "--out", str(self.work / "all"), "--all-languages")
+        self.assertTrue((self.work / "all" / "old" / "index.html").exists())
+        self.assertGreater(len(every["files"]), len(result["files"]))
+
+    def test_site_links_audio_that_lives_under_the_output(self) -> None:
+        """CI が作った wav を訳文ページから再生できること（docs/design.md 3.5-5、FR-05）。"""
+        self.dcg("create-language", "--id", "default")
+        self.dcg("register", "狼", "wolf")
+        self.dcg("translate", "狼を見た", "--introduced-in", "ep01")
+        self.dcg("confirm", "--introduced-in", "ep01")
+
+        out = self.work / "site"
+        speech = out / "default" / "speech"
+        speech.mkdir(parents=True)
+        self.dcg("speech", "vorak", "--engine", "local", "--out", str(speech / "tr-000001.wav"))
+
+        # 音声を渡さなければ再生要素は出ない
+        bare = self.dcg("site", "--out", str(out))
+        self.assertEqual(bare["audio"], 0)
+        self.assertNotIn("<audio", (out / "default" / "translations.html").read_text(encoding="utf-8"))
+
+        result = self.dcg("site", "--out", str(out), "--audio-dir", str(out))
+        self.assertEqual(result["audio"], 1)
+        page = (out / "default" / "translations.html").read_text(encoding="utf-8")
+        sources = re.findall(r'<audio[^>]*src="([^"]+)"', page)
+        self.assertEqual(sources, ["speech/tr-000001.wav"])
+        # ページからの相対パスとして実際に辿れること（Pages で再生できる形）
+        self.assertTrue((out / "default" / sources[0]).exists())
+
+        # 出力先の外の音声は配信されないので拒否する
+        outside = self.work / "elsewhere"
+        outside.mkdir()
+        error = self.dcg("site", "--out", str(out), "--audio-dir", str(outside), expect=1)
+        self.assertIn("must live under", error["error"])
+        missing = self.dcg("site", "--out", str(out), "--audio-dir", str(self.work / "nope"), expect=1)
+        self.assertIn("does not exist", missing["error"])
 
 
 if __name__ == "__main__":

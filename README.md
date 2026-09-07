@@ -45,6 +45,10 @@ python -m src.autolang.cli export --format tsv --columns term,conlang,gloss,etym
 python -m src.autolang.cli families
 python -m src.autolang.cli gaps
 python -m src.autolang.cli site --all-languages --out _site
+
+# 訳文の音声を作ってサイトから再生できるようにする（CI と同じ手順）
+python -m src.autolang.cli speech "nava sylva vorak mir na" --out _site/default/speech/tr-000001.wav
+python -m src.autolang.cli site --all-languages --out _site --audio-dir _site
 ```
 
 全コマンドは JSON を1つ出力します。終了コードは 0 成功、1 エラー（`{"error": ...}`）、2 lint エラー。

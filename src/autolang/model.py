@@ -171,6 +171,11 @@ class Root:
     meaning: str = ""
     created_at: str = dc_field(default_factory=now_iso)
     design_version: int = 1
+    #: 登録順の連番。``created_at`` は秒精度なので、同じ秒に作られた語根の
+    #: 前後をこれで決める。「意味場で最も古い語根」（docs/design.md 2.3）が
+    #: 実行の速さで入れ替わらないようにするための不変の順序（NFR-02）。
+    #: 連番を持たない既存ファイルは 0 のままで、常に新しい語根より前に来る。
+    seq: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -178,6 +183,7 @@ class Root:
             "meaning": self.meaning,
             "created_at": self.created_at,
             "design_version": self.design_version,
+            "seq": self.seq,
         }
 
     @classmethod
@@ -187,7 +193,13 @@ class Root:
             meaning=str(data.get("meaning", "")),
             created_at=str(data.get("created_at") or now_iso()),
             design_version=int(data.get("design_version", 1)),
+            seq=int(data.get("seq", 0) or 0),
         )
+
+    @property
+    def order(self) -> tuple[int, str]:
+        """語根を古い順に並べるための鍵（docs/design.md 2.3）。"""
+        return (self.seq, self.created_at)
 
 
 @dataclass

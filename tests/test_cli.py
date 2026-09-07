@@ -232,7 +232,10 @@ class TestCliWordCraft(CliCase):
         result = self.dcg(*args)
         self.assertEqual(result["kind"], "place")
         self.assertEqual(result["pattern"], "descriptive")
-        self.assertEqual(result["parts"], ["asha", "sylva"])
+        # 構成語は 3.3 の経路で解決される。"forest" は組み込みの種語彙、"ash" は
+        # 語根から作られる（英語グロスのローマ字化ではない、docs/design.md 3.3-2）。
+        self.assertEqual(result["parts"][1], "sylva")
+        self.assertNotIn("ash", result["parts"][0])
         steps = result["candidates"][0]["etymology"]["steps"]
         self.assertEqual(steps[0]["op"], "compound")
         self.assertIn("wear", [step["op"] for step in steps])  # 固有名詞の摩耗（3.8-4）

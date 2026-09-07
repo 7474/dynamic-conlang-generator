@@ -24,6 +24,8 @@ if TYPE_CHECKING:  # 循環 import を避ける（lexicon.py がこのモジュ�
 
 FALLBACK_VOWELS = "aeiouy"
 NAME_KINDS = ("place", "person", "family", "title")
+#: 語種（摩耗度の区分、docs/design.md 3.3-6 / 2.5 の `wear_rules.levels`）。
+WORD_KINDS = ("proper", "basic", "default")
 WEAR_STEPS = ("drop_unstressed_vowel", "assimilate_cluster", "drop_final_coda")
 MAX_ATTEMPTS = 64
 
@@ -192,6 +194,11 @@ class EtymologyEngine:
             ch for item in list(self.onsets) + list(self.codas) for ch in item.lower() if ch.isalpha()
         } - self._vowel_chars
         self.design_version = int(self.design.get("version", 1) or 1)
+        self._seq_cursor = max((root.seq for root in self.roots.values()), default=0)
+        constraints = self.design.get("phoneme_constraints") or {}
+        self.forbidden: set[str] = {
+            str(x).strip().lower() for x in (constraints.get("forbidden") or []) if str(x).strip()
+        }
 
     # --- 音の判定 ----------------------------------------------------------
 
@@ -218,6 +225,57 @@ class EtymologyEngine:
             if token and token not in seen:
                 seen.append(token)
         return sorted(seen)
+
+    def split_syllables(self, form: str) -> list[str] | None:
+        """設計の `syllable` で語を音節に割る。割り切れなければ None（docs/design.md 2.5）。
+
+        頭子音・核・末子音はいずれも設計の集合に載っている綴りだけを使う。核は必須。
+        分割の候補が複数あるので、位置ごとに「そこから先を割り切れるか」を記憶して探索する。
+        """
+        low = str(form or "").lower()
+        if not low or not low.isalpha():
+            return None
+        onsets = sorted({str(x).lower() for x in self.onsets if str(x).strip()}, key=len, reverse=True) + [""]
+        nuclei = sorted({str(x).lower() for x in self.nuclei if str(x).strip()}, key=len, reverse=True)
+        codas = sorted({str(x).lower() for x in self.codas if str(x).strip()}, key=len, reverse=True) + [""]
+        if not nuclei:
+            return None
+        size = len(low)
+        memo: dict[int, list[str] | None] = {}
+
+        def walk(start: int) -> list[str] | None:
+            if start == size:
+                return []
+            if start in memo:
+                return memo[start]
+            memo[start] = None  # 探索中の位置に戻ってきたら失敗扱い（左再帰の保護）
+            for onset in onsets:
+                if not low.startswith(onset, start):
+                    continue
+                after_onset = start + len(onset)
+                for nucleus in nuclei:
+                    if not low.startswith(nucleus, after_onset):
+                        continue
+                    after_nucleus = after_onset + len(nucleus)
+                    for coda in codas:
+                        if not low.startswith(coda, after_nucleus):
+                            continue
+                        rest = walk(after_nucleus + len(coda))
+                        if rest is not None:
+                            memo[start] = [low[start : after_nucleus + len(coda)]] + rest
+                            return memo[start]
+            return memo[start]
+
+        return walk(0)
+
+    def fits_design(self, form: str) -> bool:
+        """語形が設計の音節構造に収まり、禁則音を含まないか（3.3-7 / 3.9-3）。"""
+        low = str(form or "").lower()
+        if not low:
+            return False
+        if any(bad and bad in low for bad in self.forbidden):
+            return False
+        return self.split_syllables(low) is not None
 
     def _phonology(self, token: str) -> str:
         """`phonology_replacements` を適用し、同じ字の重なりを畳む（3.3-7）。長さの水増しはしない。"""
@@ -288,9 +346,14 @@ class EtymologyEngine:
         return ""
 
     def roots_in(self, field: str) -> list[str]:
-        """意味場の語根を生成が古い順に返す（docs/design.md 2.3）。同時刻は語形の辞書順。"""
+        """意味場の語根を生成が古い順に返す（docs/design.md 2.3）。
+
+        並びは `Root.order`（登録連番 → `created_at`）で、同じ秒に作られた語根も
+        登録順で決まる。壁時計の粒度に依らないので、同じコマンド列は実行の速さに
+        関わらず同じ語根を既定に選ぶ（NFR-02）。
+        """
         items = [(form, root) for form, root in self.roots.items() if (root.field or "") == (field or "")]
-        items.sort(key=lambda kv: (kv[1].created_at, kv[0]))
+        items.sort(key=lambda kv: (kv[1].order, kv[0]))
         return [form for form, _ in items]
 
     def default_root(self, field: str) -> str | None:
@@ -309,7 +372,15 @@ class EtymologyEngine:
         if seed == 0 and text:
             key = re.sub(r"[^a-z]", "", text.lower())
             seeded = self.generator.seed_lexicon.get(key)
-            if seeded and seeded.lower() not in self.blocked and seeded not in self.roots:
+            # 種語彙は「その設計で発音できる」ときだけ使う。設計が持たない音や
+            # 音節構造に収まらない綴りを語根にすると、以後の派生語すべてが
+            # 設計違反になる（docs/design.md 2.5 / 3.3-7）。
+            if (
+                seeded
+                and seeded.lower() not in self.blocked
+                and seeded not in self.roots
+                and self.fits_design(seeded)
+            ):
                 return seeded, self._new_root(field, meaning)
 
         attempt = seed
@@ -328,7 +399,10 @@ class EtymologyEngine:
         return self._unblock(form, f"root:{field}:{text}", seed), self._new_root(field, meaning)
 
     def _new_root(self, field: str, meaning: str) -> Root:
-        return Root(field=field or "", meaning=meaning, created_at=now_iso(), design_version=self.design_version)
+        """新しい語根を作る。連番は既存の最大値の次で、同じ秒でも順序が定まる（2.3）。"""
+        self._seq_cursor += 1
+        return Root(field=field or "", meaning=meaning, created_at=now_iso(),
+                    design_version=self.design_version, seq=self._seq_cursor)
 
     def _root_meaning(self, root: str, gloss: str = "") -> str:
         known = self.roots.get(root)
@@ -336,15 +410,42 @@ class EtymologyEngine:
             return known.meaning
         return str(gloss or "")
 
-    def form_for_gloss(self, gloss: str) -> str:
-        """既存語形（あれば）→ グロスからの決定的生成（docs/design.md 3.3-2 の構成語解決）。"""
-        text = str(gloss or "").strip()
-        if not text:
+    def part_candidates(self, glosses: Iterable[str]) -> list[Candidate]:
+        """複合語・命名の構成語を 3.3 の経路で順に解決する（docs/design.md 3.3-2）。
+
+        既存語 → 組み込みの種語彙 → 3.3-1/3/4（意味場・語根・音象徴）の順。英語グロスの
+        ローマ字化には落とさないので、設計の禁則音が構成語に混入しない。解決は前の語を
+        踏まえて進み（同じ意味場の 2 語が同形にならない）、engine の状態は呼び出し前に戻す。
+        """
+        items = [str(g).strip() for g in (glosses or []) if str(g).strip()]
+        if not items:
             raise ValueError("gloss must be a non-empty string")
-        found = self.lookup.get(text.lower())
-        if found:
-            return found
-        return self.generator.generate_word_from_gloss(text)
+        saved = (dict(self.roots), set(self.blocked), self._seq_cursor)
+        out: list[Candidate] = []
+        try:
+            for text in items:
+                found = self.lookup.get(text.lower())
+                if found:
+                    out.append(Candidate(form=found, method="root", root=None,
+                                         steps=[_step("root", found, meaning=text)], field_name=self.field_for(text)))
+                    continue
+                seeded = self.generator.seed_lexicon.get(re.sub(r"[^a-z]", "", text.lower()))
+                if seeded and seeded.lower() not in self.blocked:
+                    # 組み込みの種語彙は与えられた語形なので、そのまま構成語に使う。
+                    out.append(Candidate(form=seeded, method="root",
+                                         steps=[_step("root", seeded, meaning=text)], field_name=self.field_for(text)))
+                else:
+                    out.append(self.new_stem([text]))
+                last = out[-1]
+                self.roots.update(last.new_roots)
+                self.blocked = self.blocked | {last.form.lower()} | {form.lower() for form in last.new_roots}
+        finally:
+            self.roots, self.blocked, self._seq_cursor = saved
+        return out
+
+    def form_for_gloss(self, gloss: str) -> str:
+        """1 語のグロスを構成語の語形に解決する（docs/design.md 3.3-2）。"""
+        return self.part_candidates([gloss])[0].form
 
     # --- 語形の生成 --------------------------------------------------------
 
@@ -407,8 +508,13 @@ class EtymologyEngine:
         candidates = self._derivations(root, gloss, field)
         if not candidates:
             candidates = [(self._unblock(root, f"derive:{root}", seed), "syllable", "syllable:")]
-        start = seed % len(candidates)
-        ordered = candidates[start:] + candidates[:start]
+        # 設計の音節構造に収まる候補を先に使う。分類接辞は設計の `semantic_fields`
+        # から来るので、設計自身の codas に無い末子音を作ることがある（3.3-7）。
+        fitting = [item for item in candidates if self.fits_design(item[0])]
+        group = fitting or candidates
+        tail = [item for item in candidates if item not in fitting] if fitting else []
+        start = seed % len(group)
+        ordered = group[start:] + group[:start] + tail
         chosen = next((item for item in ordered if item[0].lower() not in self.blocked), None)
         if chosen is None:
             first = ordered[0]
@@ -430,8 +536,10 @@ class EtymologyEngine:
     def compound(self, parts: list[str], glosses: list[str] | None = None) -> Candidate:
         """構成語形を結合する（docs/design.md 3.3-2）。先頭語を大文字にする。"""
         forms = [str(part).strip() for part in (parts or []) if str(part).strip()]
+        made: list[Candidate] = []
         if not forms and glosses:
-            forms = [self.form_for_gloss(gloss) for gloss in glosses]
+            made = self.part_candidates(glosses)
+            forms = [item.form for item in made]
         if not forms:
             raise ValueError("compound needs at least one part")
         separator = self.rules.compound_separator
@@ -444,6 +552,8 @@ class EtymologyEngine:
             note=self.explain(form, steps, glosses),
             field_name=self.field_for(glosses or []),
         )
+        for item in made:  # 構成語のために作った語根も採用時に保存する（docs/design.md 7）
+            candidate.new_roots.update(item.new_roots)
         if form.lower() in self.blocked:
             candidate.warnings.append(f"同形の既存語または予約語形がある: {form}")
         return candidate
@@ -503,11 +613,13 @@ class EtymologyEngine:
         pos: str = "",
         n: int = 3,
         methods: tuple[str, ...] = ("compound", "root", "stem"),
+        word_kind: str = "default",
     ) -> list[Candidate]:
         """方式と候補番号をシードに混ぜて候補を作る（docs/design.md 3.3-8、FR-02）。
 
         `compound` はグロスが 2 語以上のときだけ。同一形は 1 つに畳み、各候補に語源説明文と
         語族外・編集距離 1 の警告を付ける。品詞は記録用で語形の生成規則には影響しない。
+        候補には手順 6 の摩耗も掛かるので、`register` と同じ入力なら同じ語形になる。
         """
         glosses = [str(g).strip() for g in (gloss or []) if str(g).strip()]
         count = max(0, int(n))
@@ -527,7 +639,8 @@ class EtymologyEngine:
                     made.append(self.derive_from_root(root, glosses[0] if glosses else "", field, seed=index))
             elif method == "stem":
                 for index in range(count):
-                    if glosses:
+                    # 見出し語の SHA-256 はグロスも意味場も無いときだけ（3.3-5「最後の手段」）。
+                    if glosses or field:
                         made.append(self.new_stem(glosses, field, seed=index))
                     elif term:
                         made.append(self.from_headword(term, seed=index))
@@ -535,6 +648,7 @@ class EtymologyEngine:
                 raise ValueError(f"unknown method: {method}")
             by_method.append(made)
 
+        level = self.wear_level(word_kind)
         out: list[Candidate] = []
         seen: set[str] = set()
         for round_index in range(count):  # 方式を順に回して 1 つずつ採る（三方式を並べる）
@@ -543,7 +657,7 @@ class EtymologyEngine:
                     break
                 if round_index >= len(made):
                     continue
-                candidate = made[round_index]
+                candidate = self.apply_wear(made[round_index], level)
                 if candidate.form.lower() in seen:
                     continue
                 seen.add(candidate.form.lower())
@@ -589,6 +703,30 @@ class EtymologyEngine:
             index -= 1
         trimmed = form[:index]
         return trimmed if trimmed else form
+
+    def wear_level(self, word_kind: str = "default", pos: str = "") -> int:
+        """語種の摩耗度（docs/design.md 3.3-6）。品詞 `proper` は固有名詞として扱う。"""
+        kind = str(word_kind or "default").strip().lower() or "default"
+        if pos == "proper":
+            kind = "proper"
+        if kind not in WORD_KINDS:
+            raise ValueError(f"word_kind must be one of {WORD_KINDS}")
+        levels = (self.design.get("wear_rules") or {}).get("levels") or {}
+        try:
+            return max(0, int(levels.get(kind, 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def apply_wear(self, candidate: "Candidate", level: int) -> "Candidate":
+        """候補に摩耗を掛け、各段階を語源に積む（docs/design.md 3.3-6）。"""
+        if level <= 0:
+            return candidate
+        worn, steps = self.wear(candidate.form, level)
+        if worn == candidate.form:
+            return candidate
+        candidate.form = worn
+        candidate.steps = list(candidate.steps) + steps
+        return candidate
 
     def wear(self, form: str, level: int) -> tuple[str, list[dict[str, Any]]]:
         """`wear_rules.steps` を先頭から `level` 回適用する（docs/design.md 3.3-6）。
@@ -649,33 +787,63 @@ class EtymologyEngine:
         return ranked[0]
 
     def _repair_syllables(self, form: str) -> str:
-        """音節構造に収まらない子音連続と末尾に母音を挿入する（docs/design.md 3.9-3）。"""
-        vowel = self._epenthetic_vowel()
-        max_onset = max((len(str(x)) for x in self.onsets if str(x)), default=1)
-        max_coda = max((len(str(x)) for x in self.codas if str(x)), default=0)
+        """設計の音節構造に収まる形へ組み直す（docs/design.md 3.9-3）。"""
+        return self._shape_to_syllables(self._segment(form, self.inventory()))
+
+    def _shape_to_syllables(self, units: Sequence[str]) -> str:
+        """音素列を「頭子音＋核＋末子音」の並びに組み直す（docs/design.md 3.9-3）。
+
+        設計の集合に載っている綴りだけを使って音節を 1 つずつ作るので、結果は必ず
+        `split_syllables` で割り切れる。核が無い位置には「最も頻度の高い母音」を挿入し、
+        頭子音・末子音として使えない子音は最近音に置き換える。連続子音の長さを数える
+        だけでは、`onsets` に無い語頭の 2 子音や `codas` に無い末子音が素通りしてしまう。
+        """
+        onset_set = {str(x).lower() for x in self.onsets if str(x).strip()}
+        coda_set = {str(x).lower() for x in self.codas if str(x).strip()}
+        nucleus_set = {str(x).lower() for x in self.nuclei if str(x).strip()}
+        if not nucleus_set:
+            return "".join(units)
+        onset_options = sorted(onset_set)
+        nucleus_options = sorted(nucleus_set)
+        vowel = self._epenthetic_vowel() or nucleus_options[0]
+        items = [str(u) for u in units if str(u)]
+        size = len(items)
+
+        def vocalic(index: int) -> bool:
+            return index < size and self.is_vowel(items[index][0])
+
         out: list[str] = []
-        run = 0
-        for ch in form:
-            if self.is_consonant(ch):
-                allowed = max_onset if not out else max_onset + max_coda
-                if run >= max(1, allowed):
-                    out.append(vowel)
-                    run = 0
-                out.append(ch)
-                run += 1
+        index = 0
+        while index < size:
+            onset = ""
+            if not vocalic(index):
+                for span in (2, 1):  # 二重頭子音を先に試す
+                    if index + span > size or any(vocalic(j) for j in range(index, index + span)):
+                        continue
+                    joined = "".join(items[index : index + span])
+                    if joined.lower() in onset_set and vocalic(index + span):
+                        onset = joined
+                        index += span
+                        break
+                if not onset:
+                    unit = items[index]
+                    onset = unit if unit.lower() in onset_set else self._nearest_phoneme(unit, onset_options)
+                    index += 1
+            if vocalic(index):
+                unit = items[index]
+                nucleus = unit if unit.lower() in nucleus_set else self._nearest_phoneme(unit, nucleus_options)
+                index += 1
             else:
-                out.append(ch)
-                run = 0
-        text = "".join(out)
-        tail = 0
-        while tail < len(text) and self.is_consonant(text[len(text) - 1 - tail]):
-            tail += 1
-        if tail:
-            coda = text[len(text) - tail :].lower()
-            allowed_codas = {str(x).lower() for x in self.codas if str(x)}
-            if tail > max_coda or (allowed_codas and coda not in allowed_codas):
-                text += vowel
-        return text
+                nucleus = vowel  # 核が無いので母音を挿入する
+            coda = ""
+            if index < size and not vocalic(index) and items[index].lower() in coda_set:
+                last = index + 1 == size
+                next_is_onset = not vocalic(index + 1) and items[index + 1].lower() in onset_set if index + 1 < size else False
+                if last or next_is_onset:
+                    coda = items[index]
+                    index += 1
+            out.append(f"{onset}{nucleus}{coda}")
+        return "".join(out)
 
     def borrow(self, form: str, *, source_language: str = "", source_design: dict | None = None) -> Candidate:
         """借用元の語を自言語の音韻に適応させる（docs/design.md 3.9）。
@@ -700,9 +868,12 @@ class EtymologyEngine:
         allowed_all = [x for x in self.inventory() if x not in forbidden]
         allowed_consonants = [x for x in allowed_all if not self.is_vowel(x[0])]
         allowed_vowels = [x for x in allowed_all if self.is_vowel(x[0])]
+        # 禁則音だけでなく、自言語の音素目録に無い音も最近音に置き換える
+        # （FR-11「借用先の音素目録・音節構造に適応させて登録できること」）。
+        known = set(allowed_all)
         adapted: list[str] = []
         for unit in units:
-            if unit.lower() in forbidden:
+            if unit.lower() in forbidden or unit.lower() not in known:
                 pool = allowed_vowels if self.is_vowel(unit[0]) else allowed_consonants
                 adapted.append(self._nearest_phoneme(unit, pool or allowed_all))
             else:

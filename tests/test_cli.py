@@ -97,6 +97,24 @@ class TestCliContract(CliCase):
                 payload = self.dcg(command["name"], *samples[command["name"]])
                 self.assertTrue(set(command["output_keys"]).issubset(payload), f"missing keys in {payload.keys()}")
 
+    def test_parser_arguments_match_spec(self) -> None:
+        from src.autolang.cli import build_parser
+
+        parser = build_parser()
+        sub = next(a for a in parser._actions if hasattr(a, "choices") and isinstance(a.choices, dict))
+        spec_by_name = {c["name"]: c for c in SPEC["commands"]}
+        self.assertEqual(sorted(sub.choices), sorted(spec_by_name))
+        for name, subparser in sub.choices.items():
+            actual: list[str] = []
+            for action in subparser._actions:
+                if action.dest == "help":
+                    continue
+                if action.option_strings:
+                    actual.extend(action.option_strings)
+                else:
+                    actual.append(action.dest + ("..." if action.nargs in ("*", "+") else ""))
+            self.assertEqual(actual, spec_by_name[name]["args"], f"argument mismatch for '{name}'")
+
 
 class TestCliBehaviour(CliCase):
     def test_legacy_flat_file_workflow(self) -> None:

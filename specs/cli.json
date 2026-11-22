@@ -1,6 +1,6 @@
 {
   "name": "dcg",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Deterministic CLI core. Every command prints one JSON object. Exit 0 success, 1 error ({\"error\": ...}), 2 lint errors. Global options: --root DIR (default 'dictionary'), --language ID (default 'default'; required when DCG_REQUIRE_LANGUAGE_ID=1). List values are ';' separated. Commands with --register only write to the lexicon when it is given; 'writes_when' names that flag.",
   "commands": [
     {
@@ -18,7 +18,8 @@
         "--id",
         "--name",
         "--parent",
-        "--design"
+        "--design",
+        "--historical-relation"
       ],
       "output_keys": [
         "created",
@@ -56,7 +57,8 @@
         "--base",
         "--allow-provisional",
         "--all-languages",
-        "--repo-root"
+        "--repo-root",
+        "--manuscript"
       ],
       "output_keys": [
         "ok",
@@ -73,7 +75,9 @@
         "--introduced-in",
         "--dry-run",
         "--no-record",
-        "--strict"
+        "--strict",
+        "--natural",
+        "--context-note"
       ],
       "output_keys": [
         "language_id",
@@ -113,7 +117,8 @@
       "name": "confirm",
       "args": [
         "terms...",
-        "--introduced-in"
+        "--introduced-in",
+        "--all"
       ],
       "output_keys": [
         "confirmed"
@@ -124,7 +129,8 @@
       "name": "reject",
       "args": [
         "terms...",
-        "--introduced-in"
+        "--introduced-in",
+        "--all"
       ],
       "output_keys": [
         "rejected"
@@ -349,7 +355,8 @@
         "engine_used",
         "bytes",
         "phonetic",
-        "guide"
+        "guide",
+        "reading"
       ],
       "writes": false
     },

@@ -265,7 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="site")
     p.add_argument("--all-languages", action="store_true")
     p.add_argument("--audio-dir", default=None,
-                   help="Directory of <translation id>.wav files to link from the translations page")
+                   help="Directory of <translation id>.(mp3|ogg|m4a|wav) files to link from the translations page")
 
     return parser
 

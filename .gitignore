@@ -5,5 +5,11 @@ __pycache__/
 dictionary/**/.*.lock
 *.tmp
 
-# speech output written by `dcg speak --out` (default speech.wav)
+# speech output written by `dcg speech --out` (default speech.wav)
 *.wav
+
+# packaging and local site builds
+build/
+dist/
+*.egg-info/
+_site/

@@ -10,17 +10,18 @@ UC-02（基本語彙の一括登録）で使う。
 - `dictionary/<language_id>/language.json` と現行版 `designs/<version>.json`（`semantic_fields`、語根の分類接辞）
 - `dictionary/<language_id>/roots.json`（同じ意味場の語が語根を共有できるように、既存語根を把握する）
 - 投入する CSV/JSON（docs/design.md 2.7 の列: `term, gloss, pos, field, conlang, introduced_in, aliases, passthrough, note`。`gloss` と `aliases` は `;` 区切り）
+- CLI 実行: `dcg` コマンドを使う（未インストール環境では `python -m src.autolang.cli` に読み替える）
 
 ## 手順
 1. 作者が用意した CSV/JSON を読む。作中で既に使っている語は `conlang` 列に語形を指定してもらう（`origin=manual` で登録される）
 2. `conlang` 列が空の行は Claude が意味場を判断し、必要なら `field` 列を埋める（未指定でも組み込み意味場表 `semantic_fields[].glosses` で分類されるが、Claude が判断した方が語族が安定する）
 3. 生成される語形を事前に見たい行は `propose` で確認してよい（登録はしない、確認のみ）:
-   `python -m src.autolang.cli --root dictionary --language <language_id> propose <term> <gloss...> --field <field> --n 3`
+   `dcg --root dictionary --language <language_id> propose <term> <gloss...> --field <field> --n 3`
 4. まず `--dry-run` で試す:
-   `python -m src.autolang.cli --root dictionary --language <language_id> import samples/basic_terms.csv --dry-run --status canon`
+   `dcg --root dictionary --language <language_id> import <terms.csv> --dry-run --status canon`
    行ごとの `results`（`registered`/`skipped`/`error`）を確認し、`error` 行があれば元データを直す
 5. 問題なければ本適用する（`--dry-run` を外す）:
-   `python -m src.autolang.cli --root dictionary --language <language_id> import samples/basic_terms.csv --status canon`
+   `dcg --root dictionary --language <language_id> import <terms.csv> --status canon`
 6. 同じファイルをもう一度投入しても2回目の登録が0件であることを確認する（受け入れ確認）
 
 ## Claude が担う判断
@@ -33,7 +34,7 @@ UC-02（基本語彙の一括登録）で使う。
 
 ## 書き込みとコミット
 1. 作業ブランチを切る
-2. `python -m src.autolang.cli --root dictionary --language <language_id> lint --allow-provisional` を通す
+2. `dcg --root dictionary --language <language_id> lint --allow-provisional` を通す
 3. 1 操作 1 コミット。件名 `dcg(<language_id>): import <ファイル名> [<introduced_in>]`
 4. PR を開く。**マージはしない**
 

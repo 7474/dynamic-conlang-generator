@@ -273,6 +273,131 @@ def pronunciation_guide(
     return WORD_SEPARATOR.join(_render_words(text, design, gap_marker, passthrough, ipa=True))
 
 
+def conlang_to_katakana(
+    text: str,
+    design: dict[str, Any] | None = None,
+    *,
+    gap_marker: str = DEFAULT_GAP_MARKER,
+    passthrough: Iterable[str] = (),
+) -> str:
+    """Convert Latin conlang phrase into smooth Japanese katakana reading."""
+    custom_map = ((design or {}).get("reading_map") or {}) if isinstance(design, dict) else {}
+    keep = _passthrough_set(passthrough)
+    marker = str(gap_marker or DEFAULT_GAP_MARKER)
+    rules: list[tuple[str, str]] = [
+        ("sarae", "サラエ"),
+        ("rasso", "ラッソ"),
+        ("shaashiaa", "シャアシア"),
+        ("shaashieal", "シャアシエアル"),
+        ("shaashi", "シャアシ"),
+        ("shaasho", "シャアショ"),
+        ("shaash", "シャアシュ"),
+        ("zhemshen", "ジェムシェン"),
+        ("sheshi", "シェシ"),
+        ("shesh", "シェシュ"),
+        ("zhemsh", "ジェムシュ"),
+        ("zhem", "ジェム"),
+        ("zhaa", "ジャア"),
+        ("zaar", "ザール"),
+        ("veal", "ヴェアル"),
+        ("siel", "シエル"),
+        ("siem", "シエム"),
+        ("sia", "シア"),
+        ("rael", "ラエル"),
+        ("raae", "ラエ"),
+        ("shaa", "シャア"),
+        ("sha", "シャ"),
+        ("she", "シェ"),
+        ("shi", "シ"),
+        ("sho", "ショ"),
+        ("shu", "シュ"),
+        ("sh", "シュ"),
+        ("zha", "ジャ"),
+        ("zhe", "ジェ"),
+        ("zhi", "ジ"),
+        ("zho", "ジョ"),
+        ("zhu", "ジュ"),
+        ("zh", "ジュ"),
+        ("cha", "チャ"),
+        ("che", "チェ"),
+        ("chi", "チ"),
+        ("cho", "チョ"),
+        ("chu", "チュ"),
+        ("ch", "チュ"),
+        ("tha", "サ"),
+        ("the", "セ"),
+        ("thi", "シ"),
+        ("tho", "ソ"),
+        ("thu", "ス"),
+        ("th", "ス"),
+        ("tsa", "ツァ"),
+        ("tse", "ツェ"),
+        ("tsi", "ツィ"),
+        ("tso", "ツォ"),
+        ("tsu", "ツ"),
+        ("ts", "ツ"),
+        ("kaa", "カー"),
+        ("raa", "ラー"),
+        ("maa", "マー"),
+        ("naa", "ナー"),
+        ("saa", "サー"),
+        ("vaa", "ヴァー"),
+        ("faa", "ファー"),
+        ("laa", "ラー"),
+        ("zaa", "ザー"),
+        ("aa", "アー"),
+        ("ka", "カ"), ("ke", "ケ"), ("ki", "キ"), ("ko", "コ"), ("ku", "ク"),
+        ("sa", "サ"), ("se", "セ"), ("si", "シ"), ("so", "ソ"), ("su", "ス"),
+        ("ta", "タ"), ("te", "テ"), ("ti", "ティ"), ("to", "ト"), ("tu", "トゥ"),
+        ("na", "ナ"), ("ne", "ネ"), ("ni", "ニ"), ("no", "ノ"), ("nu", "ヌ"),
+        ("ha", "ハ"), ("he", "ヘ"), ("hi", "ヒ"), ("ho", "ホ"), ("hu", "フ"),
+        ("fa", "ファ"), ("fe", "フェ"), ("fi", "フィ"), ("fo", "フォ"), ("fu", "フ"),
+        ("ma", "マ"), ("me", "メ"), ("mi", "ミ"), ("mo", "モ"), ("mu", "ム"),
+        ("ya", "ヤ"), ("ye", "イェ"), ("yi", "イ"), ("yo", "ヨ"), ("yu", "ユ"),
+        ("ra", "ラ"), ("re", "レ"), ("ri", "リ"), ("ro", "ロ"), ("ru", "ル"),
+        ("la", "ラ"), ("le", "レ"), ("li", "リ"), ("lo", "ロ"), ("lu", "ル"),
+        ("wa", "ワ"), ("we", "ウェ"), ("wi", "ウィ"), ("wo", "ウォ"), ("wu", "ウ"),
+        ("va", "ヴァ"), ("ve", "ヴェ"), ("vi", "ヴィ"), ("vo", "ヴォ"), ("vu", "ヴ"),
+        ("za", "ザ"), ("ze", "ゼ"), ("zi", "ジ"), ("zo", "ゾ"), ("zu", "ズ"),
+        ("ga", "ガ"), ("ge", "ゲ"), ("gi", "ギ"), ("go", "ゴ"), ("gu", "グ"),
+        ("da", "ダ"), ("de", "デ"), ("di", "ディ"), ("do", "ド"), ("du", "ドゥ"),
+        ("ba", "バ"), ("be", "ベ"), ("bi", "ビ"), ("bo", "ボ"), ("bu", "ブ"),
+        ("pa", "パ"), ("pe", "ペ"), ("pi", "ピ"), ("po", "ポ"), ("pu", "プ"),
+        ("a", "ア"), ("e", "エ"), ("i", "イ"), ("o", "オ"), ("u", "ウ"), ("y", "イ"),
+        ("n", "ン"), ("m", "ム"), ("r", "ル"), ("l", "ル"), ("s", "ス"),
+        ("k", "ク"), ("t", "ト"), ("v", "ヴ"), ("z", "ズ"), ("f", "フ"),
+        ("g", "グ"), ("d", "ド"), ("b", "ブ"), ("p", "プ"), ("x", "クス"),
+    ]
+    if isinstance(custom_map, dict) and custom_map:
+        extra = sorted(((str(k).lower(), str(v)) for k, v in custom_map.items() if str(k)), key=lambda kv: -len(kv[0]))
+        rules = extra + rules
+
+    rendered_words: list[str] = []
+    for raw_word in _words(text, design):
+        if marker and raw_word == marker:
+            rendered_words.append(PAUSE)
+            continue
+        if raw_word.lower() in keep:
+            rendered_words.append(raw_word)
+            continue
+        w = raw_word.lower()
+        out: list[str] = []
+        idx = 0
+        while idx < len(w):
+            matched = False
+            for src, dst in rules:
+                if w.startswith(src, idx):
+                    out.append(dst)
+                    idx += len(src)
+                    matched = True
+                    break
+            if not matched:
+                out.append(w[idx])
+                idx += 1
+        rendered_words.append("".join(out))
+    return " ".join(rendered_words)
+
+
 # --- 音声 ------------------------------------------------------------------
 
 
@@ -281,18 +406,69 @@ def is_wav(data: bytes) -> bool:
     return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
 
 
-def synthesize_tone_wav(text: str) -> bytes:
-    sample_rate = 8000
-    char_duration = 0.055
-    amplitude = 10000
+_VOWEL_FORMANTS: dict[str, tuple[float, float, float]] = {
+    "a": (730.0, 1090.0, 2440.0),
+    "e": (530.0, 1840.0, 2480.0),
+    "i": (270.0, 2290.0, 3010.0),
+    "o": (570.0, 840.0, 2410.0),
+    "u": (300.0, 870.0, 2240.0),
+    "y": (270.0, 2100.0, 2800.0),
+}
 
+
+def synthesize_tone_wav(text: str) -> bytes:
+    """Deterministic formant-based local speech synthesis (replaces raw sine beeps)."""
+    sample_rate = 16000
+    cleaned = str(text or "na").strip() or "na"
     frames = bytearray()
-    for index, ch in enumerate(text or "na"):
-        freq = 320 + ((ord(ch) + index * 17) % 260)
-        samples = int(sample_rate * char_duration)
-        for i in range(samples):
-            value = int(amplitude * math.sin(2 * math.pi * freq * i / sample_rate))
-            frames += int(value).to_bytes(2, "little", signed=True)
+    phase = 0.0
+
+    for idx, ch in enumerate(cleaned.lower()):
+        if ch.isspace() or ch in {"-", "—", "…", "|", "."}:
+            silence_samples = int(sample_rate * 0.055)
+            frames += b"\x00\x00" * silence_samples
+            continue
+        f0 = 145.0 + ((idx % 5) - 2) * 3.5
+        if ch in _VOWEL_FORMANTS:
+            f1, f2, f3 = _VOWEL_FORMANTS[ch]
+            duration = 0.085
+            samples = int(sample_rate * duration)
+            for i in range(samples):
+                t = i / sample_rate
+                env = math.sin(math.pi * i / samples) ** 0.45
+                glottal = (
+                    0.55 * math.sin(2 * math.pi * f0 * t + phase)
+                    + 0.30 * math.sin(2 * math.pi * (f0 * 2) * t)
+                    + 0.15 * math.sin(2 * math.pi * (f0 * 3) * t)
+                )
+                reson = (
+                    0.50 * math.sin(2 * math.pi * f1 * t)
+                    + 0.32 * math.sin(2 * math.pi * f2 * t)
+                    + 0.14 * math.sin(2 * math.pi * f3 * t)
+                )
+                val = int(11000 * env * (0.55 * glottal + 0.45 * reson))
+                val = max(-32767, min(32767, val))
+                frames += int(val).to_bytes(2, "little", signed=True)
+            phase += 0.35
+        else:
+            # Consonant approximation: soft fricative / nasal / liquid transition
+            duration = 0.045
+            samples = int(sample_rate * duration)
+            is_fricative = ch in {"s", "z", "f", "v", "h", "x"}
+            is_voiced = ch in {"m", "n", "l", "r", "v", "z", "b", "d", "g", "w", "j"}
+            c_freq = 1800.0 if is_fricative else (380.0 + (ord(ch) % 7) * 90.0)
+            for i in range(samples):
+                t = i / sample_rate
+                env = math.sin(math.pi * i / samples) ** 0.6
+                pseudo_noise = math.sin(2 * math.pi * c_freq * t) * math.cos(2 * math.pi * (c_freq * 1.37) * t)
+                voiced_bar = math.sin(2 * math.pi * f0 * t) if is_voiced else 0.0
+                mix = (0.55 * voiced_bar + 0.45 * pseudo_noise) if is_voiced else (0.75 * pseudo_noise)
+                val = int(7500 * env * mix)
+                val = max(-32767, min(32767, val))
+                frames += int(val).to_bytes(2, "little", signed=True)
+
+    if not frames:
+        frames += b"\x00\x00" * int(sample_rate * 0.05)
 
     out = io.BytesIO()
     with wave.open(out, "wb") as wf:

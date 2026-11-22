@@ -1018,7 +1018,15 @@ def families_list(entries: dict[str, "Entry"], roots: dict[str, "Root"]) -> list
     groups: dict[str, dict[str, Any]] = {}
     for form in sorted(roots or {}):
         root = roots[form]
-        groups[form] = {"root": form, "field": root.field or "", "meaning": root.meaning or "", "members": []}
+        group: dict[str, Any] = {
+            "root": form,
+            "field": root.field or "",
+            "meaning": root.meaning or "",
+            "members": [],
+        }
+        if getattr(root, "note", ""):
+            group["note"] = root.note
+        groups[form] = group
 
     unrooted: dict[str, dict[str, Any]] = {}
     for term in sorted(entries or {}):

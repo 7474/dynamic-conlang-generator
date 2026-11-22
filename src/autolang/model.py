@@ -176,15 +176,19 @@ class Root:
     #: 実行の速さで入れ替わらないようにするための不変の順序（NFR-02）。
     #: 連番を持たない既存ファイルは 0 のままで、常に新しい語根より前に来る。
     seq: int = 0
+    note: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "field": self.field,
             "meaning": self.meaning,
             "created_at": self.created_at,
             "design_version": self.design_version,
             "seq": self.seq,
         }
+        if self.note:
+            data["note"] = self.note
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Root":
@@ -194,6 +198,7 @@ class Root:
             created_at=str(data.get("created_at") or now_iso()),
             design_version=int(data.get("design_version", 1)),
             seq=int(data.get("seq", 0) or 0),
+            note=str(data.get("note", "")),
         )
 
     @property
@@ -217,9 +222,11 @@ class TranslationRecord:
     gaps: list[dict[str, Any]]
     mode_used: str
     at: str = dc_field(default_factory=now_iso)
+    natural_translation: str = ""
+    context_note: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "language_id": self.language_id,
             "design_version": self.design_version,
@@ -234,6 +241,11 @@ class TranslationRecord:
             "mode_used": self.mode_used,
             "at": self.at,
         }
+        if self.natural_translation:
+            data["natural_translation"] = self.natural_translation
+        if self.context_note:
+            data["context_note"] = self.context_note
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TranslationRecord":
@@ -251,6 +263,8 @@ class TranslationRecord:
             gaps=list(data.get("gaps") or []),
             mode_used=str(data.get("mode_used", "")),
             at=str(data.get("at") or now_iso()),
+            natural_translation=str(data.get("natural_translation", "")),
+            context_note=str(data.get("context_note", "")),
         )
 
 

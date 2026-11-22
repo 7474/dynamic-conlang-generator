@@ -529,6 +529,8 @@ class Translator:
         introduced_in: str = "",
         dry_run: bool = False,
         record: bool = True,
+        natural_translation: str = "",
+        context_note: str = "",
     ) -> dict[str, Any]:
         if not sentences:
             raise ValueError("at least one sentence is required")
@@ -574,6 +576,8 @@ class Translator:
                     added_terms=result.added_terms,
                     gaps=result.gaps,
                     mode_used=result.mode_used,
+                    natural_translation=natural_translation,
+                    context_note=context_note,
                 )
                 self.service.store.append_translation(rec)
                 recorded.append(rec.id)

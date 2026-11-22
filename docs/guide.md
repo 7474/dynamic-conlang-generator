@@ -47,6 +47,7 @@ PYTHONPATH=../dynamic-conlang-generator python -m src.autolang.cli --help
 1. **`.github/CODEOWNERS` の書き換え**: `@7474` を自分の GitHub アカウント名（またはチーム名）に変更する
 2. **GitHub Pages の有効化**: Settings → Pages → Source を **GitHub Actions** にする
 3. **`main` のブランチ保護設定**: `README.md` の「フォーク運用時の GitHub Actions とブランチ保護」に従い `test-and-lint` チェックを必須にする
+4. **（任意）自動翻訳バッチ `nightly.yml` を使う場合**: リポジトリ変数 `DCG_NIGHTLY=1` を設定し、未翻訳の台詞を `dictionary/<language_id>/pending/*.txt`（1 行 1 文・UTF-8）へ置く
 
 ---
 
@@ -56,18 +57,31 @@ PYTHONPATH=../dynamic-conlang-generator python -m src.autolang.cli --help
 
 ### Step 1: 主言語を作る
 
-設計 JSON の雛形は [`samples/design.json`](../samples/design.json) を参考にできます。
+`--design` を省略すると既定設計で初期化されます。独自の音韻・語順へ調整したい場合は、生成された `dictionary/vorak/designs/1.json` をコピーして編集し、`dcg apply-design` で新版として反映できます（リポジトリを clone している場合は `samples/design.json` も雛形として参照できます）。
 
 ```bash
-# 主言語を作成（設計 JSON を指定しない場合は既定設計で初期化）
-dcg --root dictionary create-language --id vorak --name "ヴォラク語" --design design_vorak.json
+# 主言語を作成（既定設計で版 1 を生成）
+dcg --root dictionary create-language --id vorak --name "ヴォラク語"
+
+# （任意）設計を調整して版 2 として適用する場合
+# cp dictionary/vorak/designs/1.json design_v2.json  # 編集後:
+# dcg --root dictionary --language vorak apply-design design_v2.json
 ```
 
 ### Step 2: 基本語彙を CSV から一括登録する
 
-CSV の列仕様は [`samples/basic_terms.csv`](../samples/basic_terms.csv) を参照してください（`term,gloss,pos,field,conlang,note` など）。
+`term,gloss,pos,field,conlang,note` などの列で CSV を用意します（`conlang` を空にすると音韻設計と意味場に沿って自動生成されます）。
 
 ```bash
+cat <<'EOF' > dictionary/seed_terms.csv
+term,gloss,pos,field,conlang,note
+狼,wolf,noun,beast,,森の獣
+森,forest,noun,nature,,
+大きい,big,adj,nature,,
+水,water,noun,nature,,
+見る,see,verb,,,
+EOF
+
 # まず --dry-run で衝突や解釈を確認
 dcg --root dictionary --language vorak import dictionary/seed_terms.csv --dry-run
 
@@ -77,7 +91,7 @@ dcg --root dictionary --language vorak import dictionary/seed_terms.csv --status
 
 ### Step 3: 概念欠落（その言語に存在しない概念）を定義する
 
-世界観上その民族・文化に存在しない概念は、翻訳時に誤って新語が作られないよう事前に `set-gap` で登録しておきます。
+世界観上その民族・文化に存在しない概念は、翻訳時に誤って新語が作られないよう事前に `set-gap` で登録しておきます。迂言（`circumlocution`）の `--expression` には辞書へ登録済みの語を指定すると警告なく綺麗に収まります。
 
 ```bash
 dcg --root dictionary --language vorak set-gap 海 \
@@ -117,12 +131,12 @@ dcg --root dictionary --language old_vorak confirm --all
 
 ```bash
 # まず既登録語だけで訳せるか確認（辞書には書き込まない）
-dcg --root dictionary --language vorak translate "昨日森で狼を見た" \
+dcg --root dictionary --language vorak translate "森で狼を見た" \
   --introduced-in 第1話 --dictionary-only --no-record
 
 # 未登録語があれば意味場に沿って候補を検討・登録
-dcg --root dictionary --language vorak propose 狼 wolf --field beast --n 3
-dcg --root dictionary --language vorak propose 狼 wolf --field beast --register --status provisional --introduced-in 第1話
+dcg --root dictionary --language vorak propose 昨日 yesterday --field time --n 3
+dcg --root dictionary --language vorak propose 昨日 yesterday --field time --register --status provisional --introduced-in 第1話
 
 # 意訳・作中注記を添えて翻訳履歴へ記録
 dcg --root dictionary --language vorak translate "昨日森で狼を見た" \
@@ -134,7 +148,7 @@ dcg --root dictionary --language vorak translate "昨日森で狼を見た" \
 
 ### 執筆原稿の架空語フレーズを検証する（`lint --manuscript`）
 
-原稿 Markdown 内で `《...》` に囲まれた架空語フレーズを辞書・翻訳履歴と照合し、未登録語や綴り揺れを検出できます。
+原稿ファイル（Markdown / テキスト）内で二重山括弧 `《...》` に囲まれたラテン文字の架空語フレーズを辞書・翻訳履歴と照合し、未登録語や綴り揺れを検出できます（例: `「《nava sylva vorak mir na》」`）。
 
 ```bash
 # 作業ブランチ上（仮登録語を許容して検証）
@@ -151,6 +165,15 @@ dcg --root dictionary lint --all-languages --manuscript manuscripts/
 
 - **改訂**: `dcg --language vorak revise 狼 vorakh`（旧形は自動的に別名へ残り検索可能。影響する訳文は `dcg --language vorak retranslate` で再生成）
 - **凍結**: 公開・印刷済みの語は `dcg --language vorak lock 狼` で変更禁止にできます（`lint --base origin/main` で凍結語の変更を自動ブロック）
+
+### トラブルシュート（`lint` が終了コード 2 を返したとき）
+
+| エラー種別（JSON の `check` / キー） | 原因と復旧手順 |
+|---|---|
+| `provisional` | 仮登録語が残っている。作業ブランチでは `--allow-provisional` を付け、マージ前に `dcg --language <id> confirm --introduced-in <話>`（または `--all`）で確定する |
+| `retranslate` | `revise` で語形を変えたが翻訳履歴が古いまま。`dcg --language <id> retranslate --dry-run` で差分確認後、`retranslate` を実行して履歴を更新する |
+| `manuscripts.unknown_tokens` | 原稿の `《...》` 内に辞書未登録の語形がある。綴りミスなら原稿を修正、語形改訂後なら新語形へ更新、新語なら辞書へ登録して `lint` を再実行する |
+| `locked` | 凍結済みの語が変更されている。意図しない変更なら元へ戻し、やむを得ない場合のみ `dcg --language <id> lock <term> --unlock` を明示実行する |
 
 ---
 

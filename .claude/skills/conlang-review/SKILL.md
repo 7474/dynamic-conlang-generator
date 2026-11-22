@@ -10,22 +10,23 @@ UC-05（語彙の見直し）で使う。
 - `dictionary/<language_id>/language.json` と現行版 `designs/<version>.json`
 - `dictionary/<language_id>/lexicon.json`（`locked` フラグ、`status`、語族）
 - `dictionary/<language_id>/roots.json`（同じ語根を持つ語の一覧を出すため）
+- CLI 実行: `dcg` コマンドを使う（未インストール環境では `python -m src.autolang.cli` に読み替える）
 
 ## 手順
 1. 見直し対象を品詞・導入位置・状態・語族で絞り込む。CLI の見直し提案を出発点にしてよい:
-   `python -m src.autolang.cli --root dictionary --language <language_id> review --pos noun --field beast --status canon --limit 50`
+   `dcg --root dictionary --language <language_id> review --pos noun --field beast --status canon --limit 50`
    出力の `suggestions`（`{term, current, suggested, reason}`）と `mode_used` を確認する
 2. Claude が対象語を精査し、似すぎた語・発音しにくい語について提案を練り直す（`review` の提案をそのまま使ってもよいし、Claude が独自に `{term, current, suggested, reason}` を組み立ててもよい）
 3. 提案ごとに影響を確認する:
-   `python -m src.autolang.cli --root dictionary --language <language_id> impact <term>`
+   `dcg --root dictionary --language <language_id> impact <term>`
    影響件数（`impact`）と同じ語根を持つ語一覧（`same_root`）を見て、語族全体への波及も考慮する。`locked` の語は対象から外れる（`apply-review` が自動で除外する）
 4. 採用した提案だけを1件ずつ JSON ファイル（`[{"term": ..., "current": ..., "suggested": ..., "reason": ...}]`）にまとめ、まず `--dry-run` で確認する:
-   `python -m src.autolang.cli --root dictionary --language <language_id> apply-review /tmp/review_狼.json --dry-run`
+   `dcg --root dictionary --language <language_id> apply-review /tmp/review_狼.json --dry-run`
    `applied`/`skipped` を確認する
 5. 問題なければ適用する（`--dry-run` を外す）。旧形は別名（`aliases`）に残り、旧形での検索は引き続き当たる:
-   `python -m src.autolang.cli --root dictionary --language <language_id> apply-review /tmp/review_狼.json`
+   `dcg --root dictionary --language <language_id> apply-review /tmp/review_狼.json`
 6. 印刷済みの巻で使った語は見直し対象から外し、必要なら先に凍結する:
-   `python -m src.autolang.cli --root dictionary --language <language_id> lock <term>`
+   `dcg --root dictionary --language <language_id> lock <term>`
 
 ## Claude が担う判断
 - 似すぎた語・発音しにくい語の抽出とその理由（`reason`）
@@ -37,7 +38,7 @@ Skill 実行時は Claude が見直し案を作る（`review` の提案を土台
 
 ## 書き込みとコミット
 1. 作業ブランチを切る
-2. `python -m src.autolang.cli --root dictionary --language <language_id> lint --allow-provisional` を通す
+2. `dcg --root dictionary --language <language_id> lint --allow-provisional` を通す
 3. 提案は1件ずつ適用し、1 操作 1 コミット。件名 `dcg(<language_id>): revise <term>`（`apply-review` の効果は `revise` と同じ改訂操作のため）
 4. PR を開く。**マージはしない**
 

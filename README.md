@@ -134,8 +134,8 @@ dictionary/<language_id>/
 | ワークフロー | 契機 | 内容 |
 |---|---|---|
 | `.github/workflows/lint.yml` | PR、`main` への push | ユニットテストと `dcg lint` を実行し、結果を PR チェック要約に出力 |
-| `.github/workflows/artifacts.yml` | `main` への push | CSV/TSV・語源・語族・欠落・変更訳文の音声を生成し、静的辞書サイトを GitHub Pages へ配信 |
-| `.github/workflows/nightly.yml` | schedule | 未翻訳台詞の自動翻訳 PR を作成（既定で無効。リポジトリ変数 `DCG_NIGHTLY=1` で有効化） |
+| `.github/workflows/artifacts.yml` | `main` への push | CSV/TSV・語源・語族・欠落・全訳文の音声（キャッシュ併用で差分のみ再合成）を生成し、静的辞書サイトを GitHub Pages へ配信 |
+| `.github/workflows/nightly.yml` | schedule | `dictionary/<language_id>/pending/*.txt` の未翻訳台詞を翻訳して PR を作成（既定で無効。リポジトリ変数 `DCG_NIGHTLY=1` で有効化） |
 
 フォーク後の初期設定:
 1. [`.github/CODEOWNERS`](.github/CODEOWNERS) の `@7474` をご自身のアカウント／チームへ変更する

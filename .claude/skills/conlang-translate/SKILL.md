@@ -9,23 +9,24 @@ UC-03（台詞の翻訳と新語の確定）、UC-11（運用AIによる自動�
 ## 前提の読み込み
 - `dictionary/<language_id>/language.json` と現行版 `designs/<version>.json`（`semantic_fields`、`absent_fields`、語順・マーカーの確認）
 - `dictionary/<language_id>/lexicon.json`（未登録語が既存語族に合うか）と `roots.json`（対応する意味場に語根が既にあるか）
-- 既存の欠落一覧: `python -m src.autolang.cli --root dictionary --language <language_id> gaps`
+- 既存の欠落一覧: `dcg --root dictionary --language <language_id> gaps`
+- CLI 実行: `dcg` コマンドを使う（未インストール環境では `python -m src.autolang.cli` に読み替える）
 
 ## 手順
 1. 台詞（複数文）と導入位置（例: 第12話）を受け取る
 2. 既登録語だけで訳せるか確認する（LLM は使わない、NFR-03）:
-   `python -m src.autolang.cli --root dictionary --language <language_id> translate "昨日森で狼を見た" --introduced-in 第12話 --dictionary-only`
+   `dcg --root dictionary --language <language_id> translate "昨日森で狼を見た" --introduced-in 第12話 --dictionary-only`
    `unresolved` が空なら 5 へ進む
 3. 未解決語ごとに Claude が語句・グロス・意味場を判断する（docs/design.md 3.1 手順4）。既に `gaps` にある概念、または設計の `absent_fields` に当たる意味場なら欠落として扱い（補完しない）、4 を飛ばして手順6のUC-19対応に回す
 4. 新語は意味場に沿って生成する。候補と成立過程を確認してから採用する:
-   `python -m src.autolang.cli --root dictionary --language <language_id> propose <見出し語> <gloss...> --field <field> --n 3`
+   `dcg --root dictionary --language <language_id> propose <見出し語> <gloss...> --field <field> --n 3`
    同じ意味場の既存語（例: 狼vorak）と語根を共有する候補（例: 犬vorik）が出ているか確認し、選んだ候補を仮登録する:
-   `python -m src.autolang.cli --root dictionary --language <language_id> propose <見出し語> <gloss...> --field <field> --register --status provisional --introduced-in 第12話`
+   `dcg --root dictionary --language <language_id> propose <見出し語> <gloss...> --field <field> --register --status provisional --introduced-in 第12話`
 5. 未解決語をすべて仮登録したら、本翻訳を実行する（辞書に書き込み、翻訳履歴 `translations/<introduced_in>.jsonl` に1件追記される）:
-   `python -m src.autolang.cli --root dictionary --language <language_id> translate "昨日森で狼を見た" --introduced-in 第12話`
+   `dcg --root dictionary --language <language_id> translate "昨日森で狼を見た" --introduced-in 第12話`
    要求内で同じ新語が複数文にまたがっても一つに解決される。この呼び出し自体は新規登録を起こさない（4で仮登録済みのため）
 6. 欠落概念（UC-19）は方針どおりに処理される。新規に「存在しない」と定義したい語・意味場は
-   `python -m src.autolang.cli --root dictionary --language <language_id> set-gap <見出し語> --strategy circumlocution --expression "曲がる;言葉" --note "この民は嘘の概念を持たない" --introduced-in 第12話`
+   `dcg --root dictionary --language <language_id> set-gap <見出し語> --strategy circumlocution --expression "曲がる;言葉" --note "この民は嘘の概念を持たない" --introduced-in 第12話`
    のように登録してから 2 に戻り訳し直す。`--strategy` は `circumlocution` / `borrow`（`--source-language` 併用）/ `untranslatable` / `forbid`
 7. `translate` の戻り値の `gaps`・`added_terms`・警告を確認する
 
@@ -40,7 +41,7 @@ Skill 実行時は Claude が未解決語の解析を担う。CLI 単体・CI �
 
 ## 書き込みとコミット
 1. 作業ブランチを切る
-2. `python -m src.autolang.cli --root dictionary --language <language_id> lint --allow-provisional` を通す
+2. `dcg --root dictionary --language <language_id> lint --allow-provisional` を通す
 3. 1 操作 1 コミット。新語の仮登録は `dcg(<language_id>): propose <term> [<introduced_in>]`、欠落登録は `dcg(<language_id>): set-gap <term> [<introduced_in>]`、翻訳の追記は `dcg(<language_id>): translate <introduced_in>`
 4. PR を開く。**マージはしない**（確定・却下は作者がPR上で行う。UC-03手順5）
 

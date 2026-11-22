@@ -97,14 +97,22 @@ jobs:
             : > translations.diff
           fi
 
-      - name: Synthesize speech for changed translations
+      - name: Restore cached speech audio
+        uses: actions/cache@v4
+        with:
+          path: .cache/dcg-speech
+          key: dcg-speech-${{ github.sha }}
+          restore-keys: |
+            dcg-speech-
+
+      - name: Synthesize speech for missing or changed translations
         env:
           DCG_TTS_API_KEY: ${{ secrets.DCG_TTS_API_KEY }}
           DCG_TTS_API_BASE: ${{ vars.DCG_TTS_API_BASE }}
           DCG_TTS_MODEL: ${{ vars.DCG_TTS_MODEL }}
           DCG_TTS_VOICE: ${{ vars.DCG_TTS_VOICE }}
         run: |
-          mkdir -p artifacts/speech _site
+          mkdir -p artifacts/speech _site .cache/dcg-speech
           if [ -n "$DCG_TTS_API_KEY" ]; then
             export DCG_TTS_API_KEY_ENV=DCG_TTS_API_KEY
             ENGINE=auto
@@ -115,17 +123,24 @@ jobs:
           import json
           import os
           import re
+          import shutil
           import subprocess
           import sys
+          from pathlib import Path
 
           engine = sys.argv[1]
+          cache_root = Path(".cache/dcg-speech")
+          site_root = Path("_site")
+          artifact_root = Path("artifacts/speech")
+
+          # 今回の push で追加・変更された訳文 ID を特定する（再翻訳時はキャッシュを上書き）
+          changed: set[tuple[str, str]] = set()
           try:
               diff_text = open("translations.diff", encoding="utf-8").read()
           except FileNotFoundError:
               diff_text = ""
 
           current_file = None
-          records = []
           for line in diff_text.splitlines():
               if line.startswith("+++ b/"):
                   current_file = line[len("+++ b/"):]
@@ -142,37 +157,58 @@ jobs:
               m = re.match(r"dictionary/([^/]+)/translations/", current_file or "")
               lang = record.get("language_id") or (m.group(1) if m else "")
               rid = record.get("id") or ""
-              text = record.get("translation") or ""
-              if lang and rid and text:
-                  records.append((lang, rid, text))
+              if lang and rid:
+                  changed.add((lang, rid))
 
-          seen = set()
-          count = 0
-          for lang, rid, text in records:
-              key = (lang, rid)
-              if key in seen:
-                  continue
-              seen.add(key)
-              # サイトの中に直接書く。_site の外に置くと Pages から再生できない。
-              out_dir = f"_site/{lang}/speech"
-              os.makedirs(out_dir, exist_ok=True)
-              subprocess.run(
-                  [sys.executable, "-m", "src.autolang.cli", "--language", lang,
-                   "speech", text, "--out", f"{out_dir}/{rid}.wav", "--engine", engine],
-                  check=True, stdout=subprocess.DEVNULL,
-              )
-              count += 1
+          # 全言語の全訳文を集め、過去話の音声も欠落させずに _site へ揃える
+          active: dict[tuple[str, str], str] = {}
+          for jsonl in sorted(Path("dictionary").glob("*/translations/*.jsonl")):
+              fallback_lang = jsonl.parent.parent.name
+              for raw in jsonl.read_text(encoding="utf-8").splitlines():
+                  raw = raw.strip()
+                  if not raw:
+                      continue
+                  try:
+                      record = json.loads(raw)
+                  except json.JSONDecodeError:
+                      continue
+                  lang = record.get("language_id") or fallback_lang
+                  rid = record.get("id") or ""
+                  text = record.get("translation") or ""
+                  if lang and rid and text:
+                      active[(lang, rid)] = text
 
-          print(f"synthesized speech files={count}")
+          # 削除された訳文の古いキャッシュを掃除する
+          for stale in list(cache_root.glob("*/*.wav")):
+              if (stale.parent.name, stale.stem) not in active:
+                  stale.unlink()
+
+          synthesized = 0
+          reused = 0
+          for (lang, rid), text in sorted(active.items()):
+              cached = cache_root / lang / f"{rid}.wav"
+              cached.parent.mkdir(parents=True, exist_ok=True)
+              if (lang, rid) in changed or not cached.is_file():
+                  subprocess.run(
+                      [sys.executable, "-m", "src.autolang.cli", "--language", lang,
+                       "speech", text, "--out", str(cached), "--engine", engine],
+                      check=True, stdout=subprocess.DEVNULL,
+                  )
+                  synthesized += 1
+              else:
+                  reused += 1
+
+              # サイトの中（_site/<lang>/speech/）と成果物（artifacts/speech/<lang>/）の双方へ配置
+              site_out = site_root / lang / "speech" / f"{rid}.wav"
+              site_out.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(cached, site_out)
+
+              art_out = artifact_root / lang / f"{rid}.wav"
+              art_out.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(cached, art_out)
+
+          print(f"speech files total={len(active)} synthesized={synthesized} cached={reused}")
           PY
-          # エクスポートの成果物にも同じ wav を残す
-          if [ -d _site ]; then
-            find _site -name "*.wav" -print0 | while IFS= read -r -d "" f; do
-              rel="${f#_site/}"
-              mkdir -p "artifacts/speech/$(dirname "$rel")"
-              cp "$f" "artifacts/speech/$rel"
-            done
-          fi
 
       - name: Build dictionary site
         run: |

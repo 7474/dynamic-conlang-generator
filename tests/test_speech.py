@@ -64,9 +64,10 @@ class TestSpeech(unittest.TestCase):
         self.assertEqual(first, "na.va | sil.va | vo.ɾak")
 
     def test_pronunciation_guide_maps_digraphs_first(self) -> None:
-        """多字素は 1 字素より先に置換する（ch/sh/th、c→k、x→ks、y→j）。"""
+        """多字素は 1 字素より先に置換する（ch/sh/zh/th、c→k、x→ks、y→j）。"""
         self.assertEqual(pronunciation_guide("chan"), "tʃan")
         self.assertEqual(pronunciation_guide("shar"), "ʃaɾ")
+        self.assertEqual(pronunciation_guide("zhem"), "ʒem")
         self.assertEqual(pronunciation_guide("thal"), "θal")
         self.assertEqual(pronunciation_guide("cax"), "kaks")
         self.assertEqual(pronunciation_guide("yara"), "ja.ɾa")
@@ -74,6 +75,17 @@ class TestSpeech(unittest.TestCase):
     def test_pronunciation_guide_passthrough_and_gap_marker(self) -> None:
         rendered = pronunciation_guide("vorak — Tokyo", passthrough=["tokyo"], gap_marker="—")
         self.assertEqual(rendered, "vo.ɾak | … | Tokyo")
+
+    def test_local_wav_preserves_silence_for_gap_markers(self) -> None:
+        """欠落マーカー `—` は通常の語間より長い無音休止になること。"""
+        plain = synthesize_tone_wav("nava vorak")
+        with_gap = synthesize_tone_wav("nava — vorak")
+        with wave.open(io.BytesIO(plain), "rb") as h1, wave.open(io.BytesIO(with_gap), "rb") as h2:
+            self.assertGreater(h2.getnframes(), h1.getnframes() + int(16000 * 0.15))
+        only_gap = synthesize_tone_wav("—")
+        with wave.open(io.BytesIO(only_gap), "rb") as h3:
+            raw = h3.readframes(h3.getnframes())
+        self.assertTrue(all(b == 0 for b in raw))
 
     def test_local_wav(self) -> None:
         data = synthesize_tone_wav("vrax")

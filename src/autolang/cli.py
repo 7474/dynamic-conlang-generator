@@ -302,14 +302,17 @@ def _pairs(value: str) -> list[list[str]]:
     return out
 
 
+#: 音声ファイルの優先順（軽量な配信形式を先頭に、wav をフォールバックとして残す）。
+AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".ogg", ".m4a", ".wav")
+
+
 def _audio_index(
     services: list[LexiconService], audio_dir: Path | None, out_dir: Path
-) -> dict[str, str]:
-    """訳文 ID → 訳文ページからの相対パス（docs/design.md 3.5-5、FR-05）。
+) -> dict[str, dict[str, list[str]]]:
+    """言語ごとの `訳文 ID → 訳文ページからの相対パス一覧`（docs/design.md 3.5-5、FR-05）。
 
-    `audio_dir` 以下（入れ子も見る）の `<訳文 ID>.wav` を、その訳文の行に結び付ける。
-    訳文 ID は言語ごとの連番なので、複数言語のときは経路に `language_id` を含む
-    ファイルを優先する。パスは `<out>/<language_id>/translations.html` から辿れる形。
+    `audio_dir` 以下（入れ子も見る）の `<訳文 ID>.(mp3|ogg|m4a|wav)` を、言語ごとに
+    訳文の行へ結び付ける。複数言語が同じ訳文 ID（例 `tr-000001`）を持っていても衝突しない。
     サイトの外にあるファイルは配信されないので、出力先の下に無いディレクトリは拒否する。
     """
     if audio_dir is None:
@@ -317,20 +320,32 @@ def _audio_index(
     audio_dir = Path(audio_dir)
     if not audio_dir.is_dir():
         raise CliError(f"audio directory does not exist: {audio_dir}")
+    out_root = out_dir.resolve()
     try:
-        audio_dir.resolve().relative_to(out_dir.resolve())
+        audio_dir.resolve().relative_to(out_root)
     except ValueError as exc:
         raise CliError(f"--audio-dir must live under --out ({out_dir}) to be published") from exc
 
-    found = sorted(audio_dir.rglob("*.wav"))
-    out: dict[str, str] = {}
+    ext_rank = {ext: idx for idx, ext in enumerate(AUDIO_EXTENSIONS)}
+    found = sorted(
+        (path for path in audio_dir.rglob("*") if path.is_file() and path.suffix.lower() in ext_rank),
+        key=lambda p: (ext_rank[p.suffix.lower()], p.as_posix()),
+    )
+    out: dict[str, dict[str, list[str]]] = {}
     for service in services:
-        page_dir = (out_dir / service.language_id).resolve()
+        page_dir = (out_root / service.language_id).resolve()
         known = {record.id for record in service.store.iter_translations()}
         matches = [path for path in found if path.stem in known]
-        owned = [path for path in matches if service.language_id in path.parts]
-        for path in owned or (matches if len(services) == 1 else []):
-            out.setdefault(path.stem, os.path.relpath(path.resolve(), page_dir).replace(os.sep, "/"))
+        owned = [path for path in matches if service.language_id in path.resolve().relative_to(out_root).parts]
+        chosen = owned or (matches if len(services) == 1 else [])
+        per_lang: dict[str, list[str]] = {}
+        for path in chosen:
+            rel = os.path.relpath(path.resolve(), page_dir).replace(os.sep, "/")
+            bucket = per_lang.setdefault(path.stem, [])
+            if rel not in bucket:
+                bucket.append(rel)
+        if per_lang:
+            out[service.language_id] = per_lang
     return out
 
 
@@ -528,7 +543,7 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         audio = _audio_index(services, Path(args.audio_dir) if args.audio_dir else None, Path(args.out))
         files = build_site(services, Path(args.out), audio=audio)
         return {"out": args.out, "languages": [s.language_id for s in services], "files": [str(f) for f in files],
-                "audio": len(audio)}
+                "audio": sum(len(items) for items in audio.values())}
 
     store = _store(args)
 

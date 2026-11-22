@@ -10,9 +10,47 @@ from typing import Any, Iterable
 from .lexicon import LexiconService
 from .model import Entry, Lexicon
 
-COLUMNS = ["term", "conlang", "gloss", "pos", "field", "status", "aliases", "introduced_in", "etymology", "origin", "note"]
+COLUMNS = ["term", "conlang", "gloss", "pos", "field", "status", "aliases", "introduced_in", "etymology", "structure", "origin", "note"]
 DEFAULT_COLUMNS = ["term", "conlang", "gloss", "pos", "status", "aliases", "introduced_in", "etymology"]
 SORTS = ("term", "conlang", "family")
+
+
+def structure_note(entry: Entry) -> str:
+    """Structural derivation without repeating the entry's narrative lore note."""
+    if not entry.etymology:
+        return ""
+    steps = entry.etymology.get("steps") or []
+    root = entry.etymology.get("root") or ""
+    loan = entry.etymology.get("loan_from") or ""
+    parts: list[str] = []
+    if root:
+        parts.append(f"語根 {root}")
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        op = str(step.get("op", ""))
+        form = str(step.get("form", ""))
+        detail = str(step.get("detail", ""))
+        if op == "root":
+            if not root and form:
+                parts.append(f"語根 {form}")
+        elif op == "compound":
+            if form:
+                parts.append(f"複合 {form}")
+        elif op == "affix":
+            affix = detail.split(":", 1)[-1] if ":" in detail else detail
+            parts.append(f"接辞 -{affix}" if affix else f"派生 {form}")
+        elif op == "ablaut":
+            change = detail.split(":", 1)[-1] if ":" in detail else detail
+            parts.append(f"母音交替（{change}）" if change else "母音交替")
+        elif op == "wear":
+            parts.append(f"音変化 → {form}" if form else "音変化")
+        elif op == "loan":
+            src = loan or detail or "外語"
+            parts.append(f"借用（{src}）")
+        elif op == "map":
+            parts.append(f"写像（{detail}）" if detail else f"写像 → {form}")
+    return " ＋ ".join(parts)
 
 
 def etymology_note(entry: Entry) -> str:
@@ -43,6 +81,8 @@ def _cell(entry: Entry, term: str, column: str) -> str:
         return ";".join(entry.aliases)
     if column == "etymology":
         return etymology_note(entry)
+    if column == "structure":
+        return structure_note(entry)
     if column == "conlang":
         return entry.conlang or ""
     value = getattr(entry, column, "")

@@ -473,7 +473,8 @@
         "--phonology",
         "--suffix",
         "--inherit",
-        "--design"
+        "--design",
+        "--historical-relation"
       ],
       "output_keys": [
         "created",

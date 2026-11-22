@@ -152,6 +152,19 @@ class TestSpeech(unittest.TestCase):
                 self.assertEqual(used, "local")
                 self.assertTrue(is_wav(audio))
 
+    def test_conlang_to_katakana_and_formant_audio(self) -> None:
+        """Issue #8 / #13: カナ転写とフォルマント合成音声。"""
+        from src.autolang.speech import conlang_to_katakana
+
+        self.assertEqual(conlang_to_katakana("masaman nenel"), "マサマン ネネル")
+        self.assertEqual(conlang_to_katakana("shaashi — Niko", passthrough=["Niko"]), "シャアシ … Niko")
+        wav_a = synthesize_tone_wav("sasi")
+        wav_b = synthesize_tone_wav("sasi")
+        self.assertEqual(wav_a, wav_b)
+        with wave.open(io.BytesIO(wav_a), "rb") as wf:
+            self.assertEqual(wf.getframerate(), 16000)
+            self.assertGreater(wf.getnframes(), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

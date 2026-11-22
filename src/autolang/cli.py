@@ -19,11 +19,11 @@ from .design_support import ConlangDesignSupport, apply_review, preview as previ
 from .etymology import WORD_KINDS, Candidate, EtymologyEngine, families_list, service_engine
 from .export import export_table, gaps_list, import_entries, parse_import
 from .lexicon import LexiconService
-from .lint import lint_language
+from .lint import check_manuscripts, lint_language
 from .model import Entry
 from .pipeline import GapForbiddenError, RuleBasedTextResolver, Translator, retranslate_records
 from .site import build_site
-from .speech import OpenAICompatibleTTSConfig, pronunciation_guide, synthesize_with_fallback, to_phonetic
+from .speech import OpenAICompatibleTTSConfig, conlang_to_katakana, pronunciation_guide, synthesize_with_fallback, to_phonetic
 from .store import DEFAULT_LANGUAGE_ID, LanguageStore, require_language_id_enabled
 
 #: `propose --method all` が回す生成方式（docs/design.md 3.3-8）。
@@ -50,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", default="")
     p.add_argument("--parent", default=None)
     p.add_argument("--design", default=None, help="Path to a design JSON to install as version 1")
+    p.add_argument("--historical-relation", default="", choices=["", "ancestor", "descendant", "dialect"])
 
     p = sub.add_parser("design", help="Show the current (or given) design and grammar summary")
     p.add_argument("--version", type=int, default=None)
@@ -62,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-provisional", action="store_true")
     p.add_argument("--all-languages", action="store_true")
     p.add_argument("--repo-root", default=".")
+    p.add_argument("--manuscript", action="append", default=[], help="Manuscript file or directory to check conlang phrases")
 
     p = sub.add_parser("translate", help="Translate Japanese sentences")
     p.add_argument("sentences", nargs="*")
@@ -71,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--no-record", action="store_true")
     p.add_argument("--strict", action="store_true", help="Refuse input the seed vocabulary does not cover")
+    p.add_argument("--natural", default="", help="Reader-facing natural translation to store with the record")
+    p.add_argument("--context-note", default="", help="In-story or contextual note to store with the record")
 
     p = sub.add_parser("register", help="Register a term")
     p.add_argument("term")
@@ -90,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_text)
         p.add_argument("terms", nargs="*")
         p.add_argument("--introduced-in", default=None)
+        p.add_argument("--all", dest="all_entries", action="store_true", help="Apply to all provisional entries")
 
     p = sub.add_parser("revise", help="Replace a word form; the old form stays as an alias")
     p.add_argument("term")
@@ -223,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--suffix", default="", help="Suffix replacements, 'in>en'")
     p.add_argument("--inherit", action="store_true", help="Take the parent's canon words right away")
     p.add_argument("--design", default=None, help="Path to a design JSON (default: the parent's design)")
+    p.add_argument("--historical-relation", default="", choices=["", "ancestor", "descendant", "dialect"])
 
     p = sub.add_parser("inherit", help="Take the parent's new canon words into this language")
     p.add_argument("--introduced-in", default="")
@@ -430,7 +436,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
 
     if args.command == "create-language":
         design = json.loads(Path(args.design).read_text(encoding="utf-8")) if args.design else None
-        store = LanguageStore.create(root, args.id, name=args.name, parent_language_id=args.parent, design=design)
+        store = LanguageStore.create(root, args.id, name=args.name, parent_language_id=args.parent, design=design,
+                                     historical_relation=args.historical_relation)
         return {"created": store.load_language().to_dict(), "design_version": store.load_language().current_design_version}
 
     if args.command == "derive-language":
@@ -443,7 +450,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             derivation = ConlangDesignSupport().propose_derivation(parent_store.load_design()).payload
         raw = json.loads(Path(args.design).read_text(encoding="utf-8")) if args.design else parent_store.load_design()
         store = LanguageStore.create(root, args.id, name=args.name, parent_language_id=args.parent,
-                                     derivation=derivation, design=normalize_design(raw))
+                                     derivation=derivation, design=normalize_design(raw),
+                                     historical_relation=args.historical_relation)
         inherited = LexiconService(store).inherit() if args.inherit else []
         return {"created": store.load_language().to_dict(), "derivation": derivation, "inherited": inherited,
                 "count": len(inherited), "design_version": store.load_language().current_design_version}
@@ -460,7 +468,16 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
                           allow_provisional=args.allow_provisional)
             for lang in languages
         ]
-        payload = {"ok": all(r.ok for r in reports), "reports": [r.to_dict() for r in reports]}
+        payload: dict[str, Any] = {"ok": all(r.ok for r in reports), "reports": [r.to_dict() for r in reports]}
+        if args.manuscript:
+            ms_report = check_manuscripts(
+                root,
+                [Path(p) for p in args.manuscript],
+                language_id=None if args.all_languages else _language_id(args),
+            )
+            payload["manuscripts"] = ms_report
+            if not ms_report["ok"]:
+                payload["ok"] = False
         if not payload["ok"]:
             raise _LintFailed(payload)
         return payload
@@ -497,12 +514,21 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             return {"semantics": generator.analyze_japanese_sentence(args.sentence)}
         cfg = OpenAICompatibleTTSConfig.from_env() if args.engine != "local" else None
         # 外部 TTS へ渡すのは綴りではなく発音ガイド（docs/design.md 3.5-1、FR-05）。
-        guide = pronunciation_guide(args.text) if args.guide else ""
+        design = service.design if service else None
+        guide = pronunciation_guide(args.text, design) if args.guide else ""
         wav, engine_used = synthesize_with_fallback(args.text, args.engine, cfg, voice=args.voice or None,
                                                     guide=guide or args.text)
         Path(args.out).write_bytes(wav)
-        return {"out": args.out, "engine_used": engine_used, "bytes": len(wav), "phonetic": to_phonetic(args.text),
-                "guide": guide}
+        return {"out": args.out, "engine_used": engine_used, "bytes": len(wav), "phonetic": to_phonetic(args.text, design),
+                "guide": guide, "reading": conlang_to_katakana(args.text, design)}
+
+    if args.command == "site":
+        languages = LanguageStore.list_languages(root) if args.all_languages else [_store(args).language_id]
+        services = [LexiconService(LanguageStore(root, language), persist=False) for language in languages]
+        audio = _audio_index(services, Path(args.audio_dir) if args.audio_dir else None, Path(args.out))
+        files = build_site(services, Path(args.out), audio=audio)
+        return {"out": args.out, "languages": [s.language_id for s in services], "files": [str(f) for f in files],
+                "audio": len(audio)}
 
     store = _store(args)
 
@@ -520,14 +546,6 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         design = store.load_design(args.version)
         return {"language_id": store.language_id, "design_version": int(design.get("version", 1)),
                 "grammar": grammar_summary(design)}
-
-    if args.command == "site":
-        languages = LanguageStore.list_languages(root) if args.all_languages else [store.language_id]
-        services = [LexiconService(LanguageStore(root, language), persist=False) for language in languages]
-        audio = _audio_index(services, Path(args.audio_dir) if args.audio_dir else None, Path(args.out))
-        files = build_site(services, Path(args.out), audio=audio)
-        return {"out": args.out, "languages": [s.language_id for s in services], "files": [str(f) for f in files],
-                "audio": len(audio)}
 
     if args.command == "export-language":
         bundle = store.export_bundle()
@@ -632,7 +650,8 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
             a for e in service.entries.values() for a in e.aliases})
         translator = Translator(service, resolver)
         return translator.translate(sentences, dictionary_only=args.dictionary_only, introduced_in=args.introduced_in,
-                                    dry_run=args.dry_run, record=not args.no_record)
+                                    dry_run=args.dry_run, record=not args.no_record,
+                                    natural_translation=args.natural, context_note=args.context_note)
 
     if args.command == "register":
         entry = service.register(args.term, args.gloss or None, args.conlang, pos=args.pos, field=args.field,
@@ -641,9 +660,9 @@ def _dispatch(args: argparse.Namespace) -> dict[str, Any]:
         return {"term": args.term, "entry": entry.to_dict()}
 
     if args.command == "confirm":
-        return {"confirmed": service.confirm(args.terms, introduced_in=args.introduced_in)}
+        return {"confirmed": service.confirm(args.terms, introduced_in=args.introduced_in, all_entries=args.all_entries)}
     if args.command == "reject":
-        return {"rejected": service.reject(args.terms, introduced_in=args.introduced_in)}
+        return {"rejected": service.reject(args.terms, introduced_in=args.introduced_in, all_entries=args.all_entries)}
     if args.command == "revise":
         impact = sum(1 for r in store.iter_translations() if args.term in r.used_terms)
         entry = service.revise(args.term, args.new_form)
@@ -737,8 +756,22 @@ class _LintFailed(Exception):
 
 
 def main(argv: list[str] | None = None) -> int:
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     code, payload = run(argv)
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    try:
+        sys.stdout.write(text)
+    except UnicodeEncodeError:
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is not None:
+            buffer.write(text.encode("utf-8"))
+        else:
+            sys.stdout.write(json.dumps(payload, ensure_ascii=True, indent=2) + "\n")
     return code
 
 

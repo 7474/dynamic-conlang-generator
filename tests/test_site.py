@@ -184,6 +184,55 @@ class TestBuildSite(SiteTestBase):
         with_audio = (self.out / "default" / "translations.html").read_text(encoding="utf-8")
         self.assertIn('<audio controls preload="none" src="audio/tr-000001.wav">', with_audio)
 
+    def test_reader_facing_pages_hide_internal_spec_codes_and_support_deep_links(self) -> None:
+        """Issue #7 / #10 / #11 / #12 / #13: 読者向け表示・カナ読み・URLクエリ検索・語根注記・構造/ロア分離。"""
+        service = self.populated()
+        service.roots[next(iter(service.roots))].note = "森と獣の源となる語根"
+        service.save_roots()
+        record = TranslationRecord(
+            id="tr-000001",
+            language_id="default",
+            design_version=service.design_version,
+            introduced_in="第1話",
+            source_text="狼 を 見た",
+            translation="vorak mir na",
+            phonetic="vo.rak | mir | na",
+            semantics={},
+            used_terms=["狼"],
+            added_terms=[],
+            gaps=[],
+            mode_used="dictionary",
+            natural_translation="狼を見かけた。",
+            context_note="森の境界にて",
+        )
+        service.store.append_translation(record)
+        build_site([LexiconService(service.store)], self.out)
+
+        for html_path in self.out.rglob("*.html"):
+            text = html_path.read_text(encoding="utf-8")
+            for internal_code in ("FR-08", "UC-14", "UC-17", "UC-19", "language_id:", "設計版 1"):
+                self.assertNotIn(internal_code, text, str(html_path))
+
+        dict_page = (self.out / "default" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("URLSearchParams", dict_page)
+        self.assertIn("data-filter-reset", dict_page)
+        self.assertIn("読み: ヴォラク", dict_page)
+
+        families_page = (self.out / "default" / "families.html").read_text(encoding="utf-8")
+        self.assertIn("森と獣の源となる語根", families_page)
+        self.assertNotIn("海", families_page)  # absent 概念は語族ページの「語根なし」に出さない
+
+        grammar_page = (self.out / "default" / "grammar.html").read_text(encoding="utf-8")
+        self.assertIn("時 ― 場所 ― 主語 ― 目的語 ― 動詞", grammar_page)
+        self.assertIn("過去", grammar_page)
+        self.assertIn("否定", grammar_page)
+
+        trans_page = (self.out / "default" / "translations.html").read_text(encoding="utf-8")
+        self.assertIn("意訳: 狼を見かけた。", trans_page)
+        self.assertIn("森の境界にて", trans_page)
+        self.assertIn('id="tr-000001"', trans_page)
+        self.assertNotIn("／tr-000001", trans_page)
+
 
 if __name__ == "__main__":
     unittest.main()

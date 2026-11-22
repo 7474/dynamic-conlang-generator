@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
@@ -180,6 +181,20 @@ def lint_language(
             if not same_family and edit_distance(form_a, form_b) == 1:
                 report.warn("near-collision", f"{term_a!r} ({form_a}) and {term_b!r} ({form_b}) differ by one letter", term_a)
 
+    # -- root crowding balance check ------------------------------------------
+    root_members: dict[str, list[str]] = {}
+    for term, entry in entries.items():
+        root_name = (entry.etymology or {}).get("root")
+        if root_name and entry.status in ("canon", "provisional"):
+            root_members.setdefault(str(root_name), []).append(term)
+    for root_name, members in sorted(root_members.items()):
+        if len(members) > 8:
+            report.warn(
+                "root-crowding",
+                f"root {root_name!r} has {len(members)} derived words; consider splitting a secondary root or adding a root note",
+                sorted(members)[0],
+            )
+
     # -- translations -----------------------------------------------------------
     from .pipeline import Translator  # local import: pipeline depends on lexicon
 
@@ -225,3 +240,102 @@ def lint_language(
         "warnings": len(report.warnings),
     }
     return report
+
+
+_MANUSCRIPT_PHRASE_RE = re.compile(r"(?<![|｜])(?:《(?![《])([^》\n]+)》|〈([^〉\n]+)〉)")
+_LATIN_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'-]*|—")
+
+
+def check_manuscripts(root: Path, paths: list[Path], *, language_id: str | None = None) -> dict[str, Any]:
+    """Scan novel manuscripts for conlang phrases and check them against lexicons and translation records."""
+    languages = [language_id] if language_id else LanguageStore.list_languages(root)
+    services = [LexiconService(LanguageStore(root, lang), persist=False) for lang in languages if LanguageStore(root, lang).exists()]
+    form_map: dict[str, list[dict[str, Any]]] = {}
+    record_map: dict[str, dict[str, Any]] = {}
+    for svc in services:
+        for term, entry in svc.entries.items():
+            if entry.conlang:
+                form_map.setdefault(entry.conlang.lower(), []).append({
+                    "language_id": svc.language_id,
+                    "term": term,
+                    "conlang": entry.conlang,
+                    "status": entry.status,
+                })
+        syntax = (svc.design.get("syntax") or {})
+        for key in ("past", "negation", "question", "plural"):
+            marker = str(syntax.get(key) or "").strip().lstrip("-")
+            if marker:
+                form_map.setdefault(marker.lower(), []).append({
+                    "language_id": svc.language_id,
+                    "term": f"[{key}]",
+                    "conlang": marker,
+                    "status": "marker",
+                })
+        for rec in svc.store.iter_translations():
+            if rec.translation:
+                record_map.setdefault(rec.translation.strip().lower(), {
+                    "language_id": svc.language_id,
+                    "id": rec.id,
+                    "source_text": rec.source_text,
+                    "natural_translation": rec.natural_translation,
+                })
+
+    targets: list[Path] = []
+    for p in paths:
+        if p.is_dir():
+            targets.extend(sorted(p.rglob("*.md")))
+            targets.extend(sorted(p.rglob("*.txt")))
+        elif p.is_file():
+            targets.append(p)
+
+    phrases: list[dict[str, Any]] = []
+    unknown_tokens: list[dict[str, Any]] = []
+    for file_path in targets:
+        text = file_path.read_text(encoding="utf-8")
+        # Strip standard Kakuyomu ruby `|漢字《ルビ》` first
+        stripped = re.sub(r"[|｜][^|｜\n《]+《[^》]+》", "", text)
+        for line_no, line in enumerate(stripped.splitlines(), start=1):
+            for match in _MANUSCRIPT_PHRASE_RE.finditer(line):
+                raw = (match.group(1) or match.group(2) or "").strip()
+                if not raw or not re.search(r"[A-Za-z]", raw):
+                    continue
+                tokens = _LATIN_TOKEN_RE.findall(raw)
+                if not tokens:
+                    continue
+                resolved_tokens = []
+                missing = []
+                for tok in tokens:
+                    if tok == "—":
+                        resolved_tokens.append({"token": tok, "matches": [{"term": "[gap]", "status": "absent"}]})
+                        continue
+                    hits = form_map.get(tok.lower(), [])
+                    resolved_tokens.append({"token": tok, "matches": hits})
+                    if not hits:
+                        missing.append(tok)
+                        unknown_tokens.append({
+                            "file": str(file_path),
+                            "line": line_no,
+                            "phrase": raw,
+                            "token": tok,
+                        })
+                rec = record_map.get(raw.lower())
+                phrases.append({
+                    "file": str(file_path),
+                    "line": line_no,
+                    "phrase": raw,
+                    "recorded_id": rec["id"] if rec else None,
+                    "language_id": rec["language_id"] if rec else (
+                        resolved_tokens[0]["matches"][0]["language_id"]
+                        if resolved_tokens and resolved_tokens[0]["matches"] and "language_id" in resolved_tokens[0]["matches"][0]
+                        else None
+                    ),
+                    "unknown_tokens": missing,
+                })
+
+    return {
+        "ok": len(unknown_tokens) == 0,
+        "files_checked": len(targets),
+        "phrase_count": len(phrases),
+        "unknown_tokens": unknown_tokens,
+        "phrases": phrases,
+    }

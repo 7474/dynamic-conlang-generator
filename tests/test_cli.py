@@ -509,6 +509,70 @@ class TestCliLanguageWork(CliCase):
         missing = self.dcg("site", "--out", str(out), "--audio-dir", str(self.work / "nope"), expect=1)
         self.assertIn("does not exist", missing["error"])
 
+    def test_multi_language_without_default_and_confirm_all(self) -> None:
+        """Issue #9 / #10: default 言語を作らない複数言語運用・confirm --all・inherit のメタデータ継承。"""
+        self.dcg("create-language", "--id", "selva", "--name", "翠響語")
+        self.dcg("register", "光", "light", "--pos", "noun", "--field", "sacred", "--note", "共鳴の光", language="selva")
+        self.dcg("register", "槍", "spear", "--pos", "noun", "--field", "war", language="selva")
+        derived = self.dcg(
+            "derive-language",
+            "--id", "proto_selva",
+            "--name", "始原共鳴語",
+            "--parent", "selva",
+            "--phonology", "s>sh;a>aa",
+            "--inherit",
+            "--historical-relation", "ancestor",
+        )
+        self.assertEqual(derived["created"]["historical_relation"], "ancestor")
+        self.assertEqual(derived["count"], 2)
+
+        # confirm --all で introduced_in="" の継承語を一括確定できること
+        confirmed = self.dcg("confirm", "--all", language="proto_selva")
+        self.assertEqual(sorted(confirmed["confirmed"]), ["光", "槍"])
+
+        # 親言語の gloss / pos / field / note / 写像語根が継承されていること
+        entry = self.dcg("search", "光", language="proto_selva")["results"][0]
+        self.assertEqual(entry["gloss"], ["light"])
+        self.assertEqual(entry["pos"], "noun")
+        self.assertEqual(entry["field"], "sacred")
+        self.assertEqual(entry["note"], "共鳴の光")
+        self.assertTrue(entry["root"])
+
+        # default 言語が存在しなくても --all-languages で site と lint が通ること
+        site_out = self.work / "multi_site"
+        built = self.dcg("site", "--all-languages", "--out", str(site_out))
+        self.assertEqual(built["languages"], ["proto_selva", "selva"])
+        self.assertTrue((site_out / "proto_selva" / "index.html").is_file())
+        self.assertTrue(self.dcg("lint", "--all-languages")["ok"])
+
+    def test_translate_notes_and_manuscript_lint(self) -> None:
+        """Issue #11: translate の意訳・演出注記保存と lint --manuscript の原稿照合。"""
+        self.dcg("create-language", "--id", "selva", "--name", "翠響語")
+        self.dcg("register", "私", "i", "--conlang", "ramel", "--pos", "pron", language="selva")
+        self.dcg("register", "人柱", "pillar", "--conlang", "Rassovel", "--pos", "proper", language="selva")
+        self.dcg(
+            "translate",
+            "私 は 人柱 で は ない",
+            "--dictionary-only",
+            "--introduced-in", "第1話",
+            "--natural", "私は『人柱』なんかじゃない！",
+            "--context-note", "魔導具誤訳：当該物品ハ規格外デス",
+            language="selva",
+        )
+
+        ms_path = self.work / "ep01.md"
+        ms_path.write_text("# 第1話\n「《ramel Rassovel ne》！」\n|戦槌《ポールハンマー》を担ぐ。\n", encoding="utf-8")
+        checked = self.dcg("lint", "--all-languages", "--manuscript", str(ms_path))
+        self.assertTrue(checked["ok"])
+        self.assertEqual(checked["manuscripts"]["phrase_count"], 1)
+        self.assertEqual(checked["manuscripts"]["phrases"][0]["recorded_id"], "tr-000001")
+
+        bad_ms = self.work / "ep02.md"
+        bad_ms.write_text("「《ramel unknownword》！」\n", encoding="utf-8")
+        failed = self.dcg("lint", "--all-languages", "--manuscript", str(bad_ms), expect=2)
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["manuscripts"]["unknown_tokens"][0]["token"], "unknownword")
+
 
 if __name__ == "__main__":
     unittest.main()

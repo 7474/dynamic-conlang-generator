@@ -13,7 +13,14 @@ language and rewritten into the directory layout on the next save.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows does not ship fcntl
+    fcntl = None  # type: ignore[assignment]
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
 import json
 import os
 from pathlib import Path
@@ -59,12 +66,24 @@ class _Lock:
 
     def __enter__(self) -> "_Lock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = self.path.open("a")
-        fcntl.flock(self._handle, fcntl.LOCK_EX)
+        self._handle = self.path.open("a", encoding="utf-8")
+        if fcntl is not None:
+            fcntl.flock(self._handle, fcntl.LOCK_EX)
+        elif msvcrt is not None:  # pragma: no cover - Windows lock fallback
+            try:
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError:
+                pass
         return self
 
     def __exit__(self, *exc: Any) -> None:
-        fcntl.flock(self._handle, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(self._handle, fcntl.LOCK_UN)
+        elif msvcrt is not None:  # pragma: no cover - Windows unlock fallback
+            try:
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
         self._handle.close()
 
 
@@ -80,15 +99,19 @@ class LanguageInfo:
     parent_language_id: str | None = None
     derivation: dict[str, Any] | None = None
     current_design_version: int = 1
+    historical_relation: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "language_id": self.language_id,
             "name": self.name,
             "parent_language_id": self.parent_language_id,
             "derivation": self.derivation or {"phonology_map": [], "suffix_map": {}},
             "current_design_version": self.current_design_version,
         }
+        if self.historical_relation:
+            data["historical_relation"] = self.historical_relation
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], fallback_id: str) -> "LanguageInfo":
@@ -98,6 +121,7 @@ class LanguageInfo:
             parent_language_id=data.get("parent_language_id") or None,
             derivation=data.get("derivation") if isinstance(data.get("derivation"), dict) else None,
             current_design_version=int(data.get("current_design_version", 1)),
+            historical_relation=str(data.get("historical_relation", "")),
         )
 
 
@@ -146,6 +170,7 @@ class LanguageStore:
         parent_language_id: str | None = None,
         derivation: dict[str, Any] | None = None,
         design: dict[str, Any] | None = None,
+        historical_relation: str = "",
     ) -> "LanguageStore":
         store = cls(root, language_id)
         if store.dir.exists():
@@ -154,8 +179,13 @@ class LanguageStore:
             parent = cls(root, parent_language_id)
             if not parent.exists():
                 raise ValueError(f"parent language does not exist: {parent_language_id}")
-        info = LanguageInfo(language_id=language_id, name=name or language_id, parent_language_id=parent_language_id,
-                            derivation=derivation)
+        info = LanguageInfo(
+            language_id=language_id,
+            name=name or language_id,
+            parent_language_id=parent_language_id,
+            derivation=derivation,
+            historical_relation=historical_relation,
+        )
         store.save_language(info)
         store.save_lexicon({})
         store.save_roots({})

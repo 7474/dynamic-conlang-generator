@@ -134,6 +134,7 @@ class LexiconService:
                 "aliases": list(entry.aliases),
                 "introduced_in": entry.introduced_in,
                 "root": entry_root,
+                "note": entry.note,
                 "matched": matched,
             })
         out.sort(key=lambda row: (_MATCH_ORDER[row["matched"]], row["term"]))
@@ -359,7 +360,15 @@ class LexiconService:
         self._save()
         return entry
 
-    def register_inherited(self, term: str, form: str, parent_form: str, introduced_in: str = "") -> Entry:
+    def register_inherited(
+        self,
+        term: str,
+        form: str,
+        parent_form: str,
+        introduced_in: str = "",
+        *,
+        parent_entry: Entry | None = None,
+    ) -> Entry:
         found = self.find(term)
         if found is not None:
             return found[1]
@@ -368,10 +377,42 @@ class LexiconService:
                 lambda attempt: form if attempt == 0 else self.generator.generate_word_from_term(f"{term}#{attempt}"),
                 self.taken_forms(),
             )
+        parent = self.parent()
+        if parent_entry is None and parent is not None:
+            parent_found = parent.find(term)
+            if parent_found is not None:
+                parent_entry = parent_found[1]
         parent_id = self.info.parent_language_id or ""
-        entry = Entry(conlang=form, origin="inherited", status="provisional", introduced_in=introduced_in,
-                      etymology={"root": None, "steps": [{"op": "map", "form": form, "detail": f"{parent_id}:{parent_form}"}], "loan_from": None},
-                      design_version=self.design_version)
+        parent_root = ((parent_entry.etymology or {}).get("root") if parent_entry else None) or None
+        mapped_root = self.map_from_parent(str(parent_root)) if parent_root else None
+        if mapped_root and parent is not None and parent_root in parent.roots and mapped_root not in self.roots:
+            src_root = parent.roots[str(parent_root)]
+            self.add_roots({
+                mapped_root: Root(
+                    field=src_root.field,
+                    meaning=src_root.meaning,
+                    created_at=src_root.created_at,
+                    design_version=self.design_version,
+                    seq=src_root.seq,
+                    note=getattr(src_root, "note", ""),
+                )
+            })
+        entry = Entry(
+            conlang=form,
+            gloss=list(parent_entry.gloss) if parent_entry else [],
+            pos=parent_entry.pos if parent_entry else "",
+            field=parent_entry.field if parent_entry else "",
+            origin="inherited",
+            status="provisional",
+            introduced_in=introduced_in or (parent_entry.introduced_in if parent_entry else ""),
+            note=parent_entry.note if parent_entry else "",
+            etymology={
+                "root": mapped_root,
+                "steps": [{"op": "map", "form": form, "detail": f"{parent_id}:{parent_form}"}],
+                "loan_from": None,
+            },
+            design_version=self.design_version,
+        )
         self.entries[term] = entry
         self._save()
         return entry
@@ -397,7 +438,7 @@ class LexiconService:
             if dry_run:
                 out.append({"term": term, "conlang": mapped, "parent_form": entry.conlang})
                 continue
-            added = self.register_inherited(term, mapped, entry.conlang, introduced_in)
+            added = self.register_inherited(term, mapped, entry.conlang, introduced_in, parent_entry=entry)
             out.append({"term": term, "conlang": added.conlang, "parent_form": entry.conlang})
         return out
 
@@ -439,10 +480,12 @@ class LexiconService:
             raise ValueError(f"unknown term: {term}")
         return found
 
-    def confirm(self, terms: Iterable[str] = (), introduced_in: str | None = None) -> list[str]:
+    def confirm(self, terms: Iterable[str] = (), introduced_in: str | None = None, *, all_entries: bool = False) -> list[str]:
         changed: list[str] = []
         targets = [self._require(t)[0] for t in terms]
-        if introduced_in is not None:
+        if all_entries:
+            targets += [t for t, e in self.entries.items() if e.status == "provisional"]
+        elif introduced_in is not None:
             targets += [t for t, e in self.entries.items() if e.introduced_in == introduced_in]
         for headword in dict.fromkeys(targets):
             entry = self.entries[headword]
@@ -453,10 +496,12 @@ class LexiconService:
             self._save()
         return changed
 
-    def reject(self, terms: Iterable[str] = (), introduced_in: str | None = None) -> list[str]:
+    def reject(self, terms: Iterable[str] = (), introduced_in: str | None = None, *, all_entries: bool = False) -> list[str]:
         removed: list[str] = []
         targets = [self._require(t)[0] for t in terms]
-        if introduced_in is not None:
+        if all_entries:
+            targets += [t for t, e in self.entries.items() if e.status == "provisional"]
+        elif introduced_in is not None:
             targets += [t for t, e in self.entries.items() if e.introduced_in == introduced_in]
         for headword in dict.fromkeys(targets):
             if self.entries[headword].status == "provisional":

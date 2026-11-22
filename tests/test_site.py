@@ -179,10 +179,74 @@ class TestBuildSite(SiteTestBase):
         self.assertIn("昨日森で狼を見た", without)
         self.assertIn("nava sylva vorak mir na", without)
         self.assertNotIn("<audio", without)
+        self.assertNotIn("data-dcg-audio", without)
+        self.assertNotIn('id="audio-rate-toggle"', without)
+        index_html = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("訳文 1 件", index_html)
 
         build_site([LexiconService(service.store)], self.out, audio={"tr-000001": "audio/tr-000001.wav"})
         with_audio = (self.out / "default" / "translations.html").read_text(encoding="utf-8")
-        self.assertIn('<audio controls preload="none" src="audio/tr-000001.wav">', with_audio)
+        self.assertIn('<audio controls preload="metadata" src="audio/tr-000001.wav">', with_audio)
+        self.assertIn("<script data-dcg-audio>", with_audio)
+        self.assertIn('id="audio-rate-toggle"', with_audio)
+
+    def test_multi_language_switcher_preserves_current_tab(self) -> None:
+        arka = self.populated("arka")
+        zeta = self.make_service("zeta", name="ゼータ語")
+        build_site([arka, zeta], self.out)
+
+        arka_grammar = (self.out / "arka" / "grammar.html").read_text(encoding="utf-8")
+        self.assertIn('<nav class="lang-switcher" aria-label="言語切替">', arka_grammar)
+        self.assertIn('<a href="../arka/grammar.html" aria-current="page">', arka_grammar)
+        self.assertIn('<a href="../zeta/grammar.html">ゼータ語</a>', arka_grammar)
+        self.assertIn('<a href="grammar.html" class="current" aria-current="page">文法</a>', arka_grammar)
+
+        single_out = self.out / "single"
+        build_site([arka], single_out)
+        single_page = (single_out / "arka" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('class="lang-switcher"', single_page)
+
+    def test_scoped_multi_source_audio_avoids_id_collision(self) -> None:
+        arka = self.populated("arka")
+        zeta = self.make_service("zeta", name="ゼータ語")
+        for svc, lang_id, phrase in ((arka, "arka", "nava vorak"), (zeta, "zeta", "zema kora")):
+            svc.store.append_translation(
+                TranslationRecord(
+                    id="tr-000001",
+                    language_id=lang_id,
+                    design_version=svc.design_version,
+                    introduced_in="第1話",
+                    source_text="狼",
+                    translation=phrase,
+                    phonetic=phrase,
+                    semantics={},
+                    used_terms=[],
+                    added_terms=[],
+                    gaps=[],
+                    mode_used="dictionary",
+                )
+            )
+
+        build_site(
+            [LexiconService(arka.store), LexiconService(zeta.store)],
+            self.out,
+            audio={
+                "arka": {"tr-000001": ["speech/tr-000001.mp3", "speech/tr-000001.wav"]},
+                "zeta": {"tr-000001": ["speech/tr-000001.wav"]},
+            },
+        )
+        arka_page = (self.out / "arka" / "translations.html").read_text(encoding="utf-8")
+        zeta_page = (self.out / "zeta" / "translations.html").read_text(encoding="utf-8")
+
+        self.assertIn(
+            '<audio controls preload="metadata">'
+            '<source src="speech/tr-000001.mp3" type="audio/mpeg">'
+            '<source src="speech/tr-000001.wav" type="audio/wav">'
+            "</audio>",
+            arka_page,
+        )
+        self.assertIn('<audio controls preload="metadata" src="speech/tr-000001.wav"></audio>', zeta_page)
+        self.assertNotIn("audio/mpeg", zeta_page)
 
     def test_reader_facing_pages_hide_internal_spec_codes_and_support_deep_links(self) -> None:
         """Issue #7 / #10 / #11 / #12 / #13: 読者向け表示・カナ読み・URLクエリ検索・語根注記・構造/ロア分離。"""

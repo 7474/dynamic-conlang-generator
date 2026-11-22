@@ -121,12 +121,18 @@ h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; border-bottom: 1px solid var(--li
 h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
 a { color: var(--accent); }
 p.lead { color: var(--muted); margin: .25rem 0 1rem; }
-nav.tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 1.5rem; }
+nav.lang-switcher { display: flex; flex-wrap: wrap; gap: .35rem; margin: .75rem 0 .25rem; }
+nav.lang-switcher a {
+  padding: .25rem .7rem; border: 1px solid var(--line); border-radius: .4rem;
+  text-decoration: none; background: var(--card); font-weight: 600; font-size: .9rem;
+}
+nav.lang-switcher a[aria-current="page"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+nav.tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0 1.5rem; }
 nav.tabs a {
   padding: .25rem .75rem; border: 1px solid var(--line); border-radius: 999px;
   text-decoration: none; background: var(--card);
 }
-nav.tabs a.current { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+nav.tabs a.current, nav.tabs a[aria-current="page"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 form.filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 form.filters input, form.filters select, form.filters button {
   font: inherit; padding: .35rem .5rem; border: 1px solid var(--line);
@@ -149,16 +155,29 @@ ul.plain > li { border-bottom: 1px solid var(--line); padding: .6rem 0; }
   border-radius: .5rem; background: var(--card); text-decoration: none;
 }
 .langs strong { display: block; font-size: 1.05rem; }
-.langs span { color: var(--muted); font-size: .9rem; }
+.langs span { display: block; color: var(--muted); font-size: .9rem; }
 .tag {
   display: inline-block; background: var(--mark); border-radius: .3rem;
   padding: 0 .4rem; font-size: .85rem; color: var(--fg);
 }
 .note { color: var(--muted); font-size: .9rem; }
 .steps { color: var(--muted); font-size: .9rem; word-break: break-all; }
+.audio-tools { display: flex; align-items: center; gap: .5rem; margin: .5rem 0 1rem; font-size: .9rem; color: var(--muted); }
+.audio-tools button {
+  font: inherit; padding: .2rem .65rem; border: 1px solid var(--line); border-radius: .35rem;
+  background: var(--card); color: var(--fg); cursor: pointer;
+}
+.audio-tools button[aria-pressed="true"] { border-color: var(--accent); background: var(--mark); color: var(--accent); font-weight: 600; }
 audio { width: 100%; max-width: 24rem; margin-top: .4rem; }
 footer { color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); margin-top: 3rem; padding-top: .75rem; }
 """
+
+AUDIO_MIME_TYPES: dict[str, str] = {
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".wav": "audio/wav",
+}
 
 # 検索・絞込（UC-15）＋URL クエリ初期適用・リセットボタン対応（Issue #13）。
 SEARCH_JS = """
@@ -228,6 +247,46 @@ SEARCH_JS = """
     });
   }
   apply();
+})();
+"""
+
+# 訳文ページ用の軽量音声制御（排他再生・0.75x ゆっくり再生。音声があるページのみ出力）。
+AUDIO_JS = """
+(function () {
+  var players = Array.prototype.slice.call(document.querySelectorAll("audio"));
+  if (!players.length) { return; }
+  var storage = null;
+  try { storage = window.localStorage; } catch (e) { storage = null; }
+  var rate = 1;
+  if (storage && Number(storage.getItem("dcg-audio-rate")) === 0.75) { rate = 0.75; }
+  var toggle = document.getElementById("audio-rate-toggle");
+  function applyRate(next) {
+    rate = next;
+    for (var i = 0; i < players.length; i++) {
+      players[i].playbackRate = rate;
+      if ("preservesPitch" in players[i]) { players[i].preservesPitch = true; }
+      if ("mozPreservesPitch" in players[i]) { players[i].mozPreservesPitch = true; }
+      if ("webkitPreservesPitch" in players[i]) { players[i].webkitPreservesPitch = true; }
+    }
+    if (toggle) {
+      toggle.setAttribute("aria-pressed", String(rate < 1));
+      toggle.textContent = rate < 1 ? "0.75x（ゆっくり）" : "1.0x（標準）";
+    }
+    if (storage) { try { storage.setItem("dcg-audio-rate", String(rate)); } catch (e) {} }
+  }
+  for (var j = 0; j < players.length; j++) {
+    players[j].addEventListener("play", function (event) {
+      for (var k = 0; k < players.length; k++) {
+        if (players[k] !== event.target && !players[k].paused) { players[k].pause(); }
+      }
+    });
+  }
+  if (toggle) {
+    var bar = toggle.parentNode;
+    if (bar) { bar.hidden = false; }
+    toggle.addEventListener("click", function () { applyRate(rate < 1 ? 1 : 0.75); });
+  }
+  applyRate(rate);
 })();
 """
 
@@ -339,12 +398,23 @@ def _document(title: str, body: str, *, extra_head: str = "") -> str:
     )
 
 
+def _lang_switcher(service: "LexiconService", current: str, languages: list["LexiconService"]) -> str:
+    if len(languages) <= 1:
+        return ""
+    links = []
+    for lang in languages:
+        label = lang.info.name or lang.language_id
+        attr = ' aria-current="page"' if lang.language_id == service.language_id else ""
+        links.append(f'<a href="../{_esc(lang.language_id)}/{current}"{attr}>{_esc(label)}</a>')
+    return '<nav class="lang-switcher" aria-label="言語切替">' + "".join(links) + "</nav>"
+
+
 def _tabs(current: str) -> str:
     links = ['<a href="../index.html">言語一覧</a>']
     for filename, label in PAGES:
-        css = ' class="current"' if filename == current else ""
-        links.append(f'<a href="{filename}"{css}>{_esc(label)}</a>')
-    return '<nav class="tabs">' + "".join(links) + "</nav>"
+        attr = ' class="current" aria-current="page"' if filename == current else ""
+        links.append(f'<a href="{filename}"{attr}>{_esc(label)}</a>')
+    return '<nav class="tabs" aria-label="辞典内移動">' + "".join(links) + "</nav>"
 
 
 def _relation_subtitle(service: "LexiconService") -> str:
@@ -361,15 +431,19 @@ def _relation_subtitle(service: "LexiconService") -> str:
     return f"系譜：{parent_name} → {info.name or service.language_id}"
 
 
-def _header(service: "LexiconService", current: str) -> str:
+def _header(service: "LexiconService", current: str, languages: list["LexiconService"] | None = None) -> str:
     info = service.info
     name = info.name or service.language_id
     subtitle = _relation_subtitle(service)
-    return (
-        f"<h1>{_esc(name)}</h1>\n"
-        f'<p class="lead">{_esc(subtitle)}</p>\n'
-        f"{_tabs(current)}"
-    )
+    switcher = _lang_switcher(service, current, languages or [])
+    parts = [
+        f"<h1>{_esc(name)}</h1>",
+        f'<p class="lead">{_esc(subtitle)}</p>',
+    ]
+    if switcher:
+        parts.append(switcher)
+    parts.append(_tabs(current))
+    return "\n".join(parts)
 
 
 def _table(headers: list[str], rows: list[list[str]], empty_text: str) -> str:
@@ -433,7 +507,9 @@ def _facet(name: str, label: str, values: list[str], labels: dict[str, str] | No
     return f'<select id="f-{_esc(name)}" aria-label="{_esc(label)}">' + "".join(options) + "</select>"
 
 
-def _dictionary_page(service: "LexiconService", data_json: str) -> str:
+def _dictionary_page(
+    service: "LexiconService", data_json: str, languages: list["LexiconService"] | None = None
+) -> str:
     items = _listed_entries(service)
     rows: list[list[str]] = []
     for term, entry in items:
@@ -479,7 +555,7 @@ def _dictionary_page(service: "LexiconService", data_json: str) -> str:
         '<button type="button" data-filter-reset>リセット</button>',
     ])
     body = (
-        f"{_header(service, 'index.html')}\n"
+        f"{_header(service, 'index.html', languages)}\n"
         f'<form class="filters" role="search">{facets}</form>\n'
         f'<p class="count" id="count">{len(items)} 語</p>\n'
         f"{table}\n"
@@ -490,7 +566,7 @@ def _dictionary_page(service: "LexiconService", data_json: str) -> str:
     return _document(f"{service.info.name or service.language_id} 辞書", body)
 
 
-def _etymology_page(service: "LexiconService") -> str:
+def _etymology_page(service: "LexiconService", languages: list["LexiconService"] | None = None) -> str:
     rows = []
     rel = service.info.historical_relation
     for term, entry in _listed_entries(service):
@@ -508,7 +584,7 @@ def _etymology_page(service: "LexiconService") -> str:
             _esc(loan),
         ])
     body = (
-        f"{_header(service, 'etymology.html')}\n"
+        f"{_header(service, 'etymology.html', languages)}\n"
         "<h2>語源と語構成</h2>\n"
         '<p class="lead">各語の語構成（語根・複合・接辞・音変化）と、作品世界での背景・由来を示す。</p>\n'
         + _table(["見出し語", "語形", "語構成", "音韻・成立過程", "背景・由来", "借用元"], rows, "語源の記録がある語はまだない。")
@@ -516,7 +592,7 @@ def _etymology_page(service: "LexiconService") -> str:
     return _document(f"{service.info.name or service.language_id} 語源", body)
 
 
-def _families_page(service: "LexiconService") -> str:
+def _families_page(service: "LexiconService", languages: list["LexiconService"] | None = None) -> str:
     # absent（概念欠落）語は欠落ページが持つため、語族ページの「語根なし」に混入させない（Issue #7）。
     visible_entries = {
         term: entry
@@ -553,7 +629,7 @@ def _families_page(service: "LexiconService") -> str:
             + _table(["見出し語", "語形", "意味・グロス", "状態"], rows, "この語根の派生語はまだない。")
         )
     body = (
-        f"{_header(service, 'families.html')}\n"
+        f"{_header(service, 'families.html', languages)}\n"
         "<h2>語族</h2>\n"
         '<p class="lead">語根とその派生語の一覧。同じ分野の語は共通の語根から枝分かれする。</p>\n'
         + ("\n".join(blocks) if blocks else '<p class="empty">語族はまだない。</p>')
@@ -561,7 +637,7 @@ def _families_page(service: "LexiconService") -> str:
     return _document(f"{service.info.name or service.language_id} 語族", body)
 
 
-def _gaps_page(service: "LexiconService") -> str:
+def _gaps_page(service: "LexiconService", languages: list["LexiconService"] | None = None) -> str:
     rows = []
     for gap in gaps_list(service):
         scope = "分野全体" if gap.get("scope") == "field" else "個別概念"
@@ -579,7 +655,7 @@ def _gaps_page(service: "LexiconService") -> str:
             _esc(gap.get("introduced_in") or ""),
         ])
     body = (
-        f"{_header(service, 'gaps.html')}\n"
+        f"{_header(service, 'gaps.html', languages)}\n"
         "<h2>存在しない概念</h2>\n"
         '<p class="lead">この言語の文化・世界観において存在しない概念と、その言い換えや扱いを示す。</p>\n'
         + _table(
@@ -603,7 +679,7 @@ def _humanize_sentence_frame(frame: str) -> str:
     return " ― ".join(tokens) if tokens else str(frame or "")
 
 
-def _grammar_page(service: "LexiconService") -> str:
+def _grammar_page(service: "LexiconService", languages: list["LexiconService"] | None = None) -> str:
     grammar = grammar_summary(service.design)
     raw_frame = str(grammar.get("sentence_frame", ""))
     rows = [
@@ -627,7 +703,7 @@ def _grammar_page(service: "LexiconService") -> str:
         [_esc("末子音"), _join(syllable.get("codas") or [], " ")],
     ]
     body = (
-        f"{_header(service, 'grammar.html')}\n"
+        f"{_header(service, 'grammar.html', languages)}\n"
         "<h2>文法の要点</h2>\n"
         + _table(["項目", "内容"], rows, "文法の要点がない。")
         + "\n<h2>文法マーカー</h2>\n"
@@ -640,12 +716,46 @@ def _grammar_page(service: "LexiconService") -> str:
     return _document(f"{service.info.name or service.language_id} 文法", body)
 
 
-def _translations_page(service: "LexiconService", audio: dict[str, str]) -> str:
+def _audio_element(sources: str | Iterable[str]) -> str:
+    """単一パスまたは複数形式（例: mp3 + wav）の `<audio>` 要素を返す。"""
+    if isinstance(sources, str):
+        items = [sources] if sources.strip() else []
+    else:
+        items = [str(item) for item in sources if str(item).strip()]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return f'<audio controls preload="metadata" src="{_esc(items[0])}"></audio>'
+    tags = []
+    for src in items:
+        suffix = Path(src).suffix.lower()
+        mime = AUDIO_MIME_TYPES.get(suffix)
+        type_attr = f' type="{_esc(mime)}"' if mime else ""
+        tags.append(f'<source src="{_esc(src)}"{type_attr}>')
+    return '<audio controls preload="metadata">' + "".join(tags) + "</audio>"
+
+
+def _language_audio(audio: dict[str, Any], language_id: str) -> dict[str, str | list[str]]:
+    """`audio` が言語別ネスト辞書か、従来の平坦な `record_id -> path` かを吸収する。"""
+    if not audio:
+        return {}
+    if any(isinstance(value, dict) for value in audio.values()):
+        scoped = audio.get(language_id)
+        return dict(scoped) if isinstance(scoped, dict) else {}
+    return dict(audio)
+
+
+def _translations_page(
+    service: "LexiconService",
+    audio: dict[str, str | list[str]],
+    languages: list["LexiconService"] | None = None,
+) -> str:
     records = sorted(
         service.store.iter_translations(),
         key=lambda record: (record.introduced_in, record.id, record.source_text),
     )
     items = []
+    has_audio = False
     for record in records:
         gaps = "／".join(
             f'{gap.get("term", "")}: {STRATEGY_LABELS.get(str(gap.get("strategy", "")), gap.get("strategy", ""))}'
@@ -672,19 +782,30 @@ def _translations_page(service: "LexiconService", audio: dict[str, str]) -> str:
             parts.append(f'<div class="note">構成語: {_join(record.used_terms, "、")}</div>')
         source = audio.get(record.id)
         if source:
-            # 相対パスが渡されたときだけ音声を出す（CI が wav を置いた場合）。
-            parts.append(f'<audio controls preload="none" src="{_esc(source)}"></audio>')
+            audio_tag = _audio_element(source)
+            if audio_tag:
+                has_audio = True
+                parts.append(audio_tag)
         items.append(f'<li id="{_esc(record.id)}">' + "".join(parts) + "</li>")
     listing = (
         '<ul class="plain">' + "".join(items) + "</ul>"
         if items
         else '<p class="empty">訳文はまだない。</p>'
     )
+    audio_tools = (
+        '<div class="audio-tools" hidden><span>再生速度:</span>'
+        '<button type="button" id="audio-rate-toggle" aria-pressed="false">1.0x（標準）</button></div>\n'
+        if has_audio
+        else ""
+    )
+    audio_script = f"\n<script data-dcg-audio>{AUDIO_JS}</script>" if has_audio else ""
     body = (
-        f"{_header(service, 'translations.html')}\n"
+        f"{_header(service, 'translations.html', languages)}\n"
         "<h2>訳文と発音</h2>\n"
         '<p class="lead">作中で使われた文・語句と発音の一覧。</p>\n'
-        + listing
+        f"{audio_tools}"
+        f"{listing}"
+        f"{audio_script}"
     )
     return _document(f"{service.info.name or service.language_id} 訳文", body)
 
@@ -694,7 +815,8 @@ def _index_page(services: list["LexiconService"]) -> str:
     for service in services:
         info = service.info
         counts = sum(1 for entry in service.entries.values() if entry.status == "canon")
-        meta = f"収録語数: {counts} 語"
+        tr_count = sum(1 for _ in service.store.iter_translations())
+        meta = f"収録語数: {counts} 語" + (f"／訳文 {tr_count} 件" if tr_count else "")
         rel_text = _relation_subtitle(service)
         cards.append(
             f'<a href="{_esc(service.language_id)}/index.html">'
@@ -721,11 +843,12 @@ def _write(path: Path, text: str) -> Path:
 
 
 def build_site(services: list["LexiconService"], out_dir: Path, *,
-               audio: dict[str, str] | None = None) -> list[Path]:
+               audio: dict[str, Any] | None = None) -> list[Path]:
     """静的な辞書サイトを `out_dir` に書き、生成したファイルを並び順を固定して返す。
 
     `services` は言語ごとの `LexiconService`、`audio` は 訳文 ID → 音声ファイルの
-    相対パス。辞書が空でも語根が無くても翻訳履歴が無くても例外は投げない。
+    相対パス（または言語 ID → 訳文 ID → 相対パス一覧）。
+    辞書が空でも語根が無くても翻訳履歴が無くても例外は投げない。
     """
     out_dir = Path(out_dir)
     audio = dict(audio or {})
@@ -734,11 +857,12 @@ def build_site(services: list["LexiconService"], out_dir: Path, *,
     for service in ordered:
         base = out_dir / service.language_id
         data_json = json.dumps(lexicon_data(service), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        scoped_audio = _language_audio(audio, service.language_id)
         written.append(_write(base / "lexicon.json", data_json))
-        written.append(_write(base / "index.html", _dictionary_page(service, data_json)))
-        written.append(_write(base / "etymology.html", _etymology_page(service)))
-        written.append(_write(base / "families.html", _families_page(service)))
-        written.append(_write(base / "gaps.html", _gaps_page(service)))
-        written.append(_write(base / "grammar.html", _grammar_page(service)))
-        written.append(_write(base / "translations.html", _translations_page(service, audio)))
+        written.append(_write(base / "index.html", _dictionary_page(service, data_json, ordered)))
+        written.append(_write(base / "etymology.html", _etymology_page(service, ordered)))
+        written.append(_write(base / "families.html", _families_page(service, ordered)))
+        written.append(_write(base / "gaps.html", _gaps_page(service, ordered)))
+        written.append(_write(base / "grammar.html", _grammar_page(service, ordered)))
+        written.append(_write(base / "translations.html", _translations_page(service, scoped_audio, ordered)))
     return written

@@ -33,6 +33,7 @@ PRONUNCIATION_MAP: dict[str, str] = {
     # 二重字（1 字素より先に置換する）
     "ch": "tʃ",
     "sh": "ʃ",
+    "zh": "ʒ",
     "th": "θ",
     "ph": "f",
     "kh": "x",
@@ -424,7 +425,10 @@ def synthesize_tone_wav(text: str) -> bytes:
     phase = 0.0
 
     for idx, ch in enumerate(cleaned.lower()):
-        if ch.isspace() or ch in {"-", "—", "…", "|", "."}:
+        if ch in {"—", "…"}:
+            frames += b"\x00\x00" * int(sample_rate * 0.22)
+            continue
+        if ch.isspace() or ch in {"-", "|", "."}:
             silence_samples = int(sample_rate * 0.055)
             frames += b"\x00\x00" * silence_samples
             continue

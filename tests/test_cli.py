@@ -573,6 +573,41 @@ class TestCliLanguageWork(CliCase):
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["manuscripts"]["unknown_tokens"][0]["token"], "unknownword")
 
+    def test_site_isolates_audio_per_language_and_orders_mp3_before_wav(self) -> None:
+        """複数言語が同じ tr-000001 を持っても衝突せず、MP3 を WAV より優先する。"""
+        for lang_id, lang_name in (("alpha", "アルファ語"), ("beta", "ベータ語"), ("gamma", "ガンマ語")):
+            self.dcg("create-language", "--id", lang_id, "--name", lang_name)
+            self.dcg("--language", lang_id, "register", "狼", "wolf")
+            self.dcg("--language", lang_id, "translate", "狼を見た", "--introduced-in", "ep01")
+            self.dcg("--language", lang_id, "confirm", "--introduced-in", "ep01")
+
+        out = self.work / "multi_site_audio"
+        alpha_speech = out / "alpha" / "speech"
+        beta_speech = out / "beta" / "speech"
+        alpha_speech.mkdir(parents=True)
+        beta_speech.mkdir(parents=True)
+        self.dcg("speech", "vorak", "--engine", "local", "--out", str(alpha_speech / "tr-000001.wav"))
+        (alpha_speech / "tr-000001.mp3").write_bytes(b"ID3fake-mp3")
+        self.dcg("speech", "kora", "--engine", "local", "--out", str(beta_speech / "tr-000001.wav"))
+
+        result = self.dcg("site", "--out", str(out), "--all-languages", "--audio-dir", str(out))
+        self.assertEqual(result["audio"], 2)
+
+        alpha_page = (out / "alpha" / "translations.html").read_text(encoding="utf-8")
+        beta_page = (out / "beta" / "translations.html").read_text(encoding="utf-8")
+        gamma_page = (out / "gamma" / "translations.html").read_text(encoding="utf-8")
+
+        self.assertIn(
+            '<audio controls preload="metadata">'
+            '<source src="speech/tr-000001.mp3" type="audio/mpeg">'
+            '<source src="speech/tr-000001.wav" type="audio/wav">'
+            "</audio>",
+            alpha_page,
+        )
+        self.assertIn('<audio controls preload="metadata" src="speech/tr-000001.wav"></audio>', beta_page)
+        self.assertNotIn("../alpha/speech/", beta_page)
+        self.assertNotIn("<audio", gamma_page)
+
 
 if __name__ == "__main__":
     unittest.main()
